@@ -1,0 +1,213 @@
+# =============================================================================
+# <PROJECT NAME> assembly spec                                schema_version: 2
+#
+# Filled in by a human, straight off the 2-D drawings. Every number here is
+# "what the drawing says": full sizes, corners, faces, diameters, inches,
+# degrees, sixteenths. Converting to Newton inputs (meters, centers,
+# half-extents, radii, quaternions) is the loader's job -- never do that math
+# by hand in this file.
+#
+# =============================================================================
+# CONVENTIONS -- the loader must follow these exactly
+# =============================================================================
+#
+# units ...... Apply to every number in the file unless a section overrides
+#              them with its own `units:` key. There is no meters anywhere in
+#              this file; the loader converts once, at the end.
+#
+# frames ..... Each link has its own frame = the datum origin used on that
+#              part's drawing. Shape geometry and link `points` are in the link
+#              frame. `scene.spawn` poses are in the world frame. Newton's
+#              world is Z-up.
+#
+# numbers .... ANY numeric field accepts either a plain YAML number or a
+#              quoted string expression. Expressions support:
+#                fractions ....... "3/4"  "12-5/8"  "-5/16"
+#                arithmetic ...... + - * / and parentheses
+#                shape refs ...... <shape>.<axis>_<face>
+#                                  axis = x | y | z
+#                                  face = min | mid | max
+#                                  Refers to a shape in the SAME link.
+#              e.g.  ["flat_base.x_max - 3/4", "8-5/8", "flat_base.z_max"]
+#              Prefer a reference over a typed number whenever the drawing
+#              says "flush with", "centered on", or "sitting on". A reference
+#              cannot drift; a typed number can.
+#              Forward references are fine; the loader resolves in dependency
+#              order and errors on cycles.
+#
+#              GOTCHA: PyYAML is YAML 1.1, where `1.0e4` parses as a STRING,
+#              not a float. Write `10000.0` or `1.0e+4` (signed exponent).
+#
+# box ........ Supply EXACTLY ONE of:
+#                from + to ....... two opposite corners (any order)
+#                min  + size ..... min-corner and FULL [x, y, z] size
+#                center + size ... box center and FULL [x, y, z] size
+#              Prefer from/to -- it matches how plates and walls are
+#              dimensioned, and there is no "which corner" question.
+#              from/to and min/size are only allowed on unrotated boxes.
+#
+# cylinder /   Supply EXACTLY ONE of:
+# capsule ....   center + axis + length ... center = midpoint of the axis
+#                from + to ................ centers of the two end faces
+#              Always `diameter`, never radius. Capsule `length` is overall,
+#              tip to tip.
+#
+# sphere ..... center + diameter.
+#
+# mesh ....... `file` is relative to this YAML; `file_units` = the units the
+#              mesh was exported in. Optional `center` to offset it.
+#
+# axis ....... x | y | z | -x | -y | -z | [vx, vy, vz]
+#
+# rotate ..... Optional [rx, ry, rz] in `units.angle`, applied extrinsic X,
+#              then Y, then Z, about the shape's own center. Not needed for
+#              axis-aligned boxes or for cylinders (use `axis`).
+#
+# mirror ..... A shape may be defined as the mirror image of another shape in
+#              the same link:
+#                <name>: {mirror: <other_shape>, plane: {y: "3/8"}}
+#              `plane` names one axis and the coordinate of the mirror plane.
+#              cfg/material are inherited unless overridden. Use this for
+#              every symmetric pair -- it halves the typing and the pair can
+#              never drift apart.
+#
+# cfg ........ Keys are passed straight to newton.ModelBuilder.ShapeConfig
+#              (mu, restitution, density, has_shape_collision, ...).
+#              Merge order: defaults.cfg -> material -> shape cfg.
+#
+# points ..... Named datum points on a link (hole centers, pivots, ...).
+#              Joints reference them by name so a pivot is typed once.
+#              A point is either:
+#                <name>: [x, y, z]              inline, expressions allowed
+#                <name>: {center_of: <shape>}   bound to a shape's center
+#              Prefer center_of when the datum coincides with real geometry.
+#
+# check ...... Optional per-link verification. `bbox` is the overall envelope
+#              as dimensioned on the drawing; the loader computes the true
+#              envelope of the link's shapes and hard-errors on mismatch
+#              (tolerance `check.tol`, default 1e-6 in `units.length`).
+#              `ignore` drops named shapes from the computed envelope --
+#              use it for pins and pilots that stick out past the part.
+#              Cheap to type, and it catches a wrong offset immediately.
+#
+# bands ...... Tension-only elastic lines (rubber bands) between two points:
+#                a / b ........ {link: <link or world>, point: <point name
+#                               or inline [x, y, z]>}
+#                rest_length .. unstretched length, `units.length`
+#                stiffness .... `units.force` per `units.length` of stretch
+#                damping ...... optional, force per (length/s) of stretch rate
+#              Pulls the two points together when stretched, zero force
+#              when shorter than rest_length. Needs `units.force`.
+#
+# names ...... Link and joint names are unique across the file. Shape names
+#              are unique within their link, and referenced from elsewhere as
+#              <link>.<shape>. Link names become the Newton `label`.
+#
+# NOT accepted (the loader hard-errors, it does not silently ignore):
+#   - meters, radians, or any pre-converted value
+#   - an `articulations:` section (derived from the joint graph)
+#   - a `scene.spawn` entry for a link that is not the child of a free joint
+#     (its pose comes from its joint, so a spawn there is dead data)
+# =============================================================================
+
+schema_version: 2
+
+units:
+  length: in
+  angle: deg
+  # force: lbf                  # N | lbf -- only needed when `bands:` is used
+
+defaults:
+  cfg: {}                       # empty -> Newton's ShapeConfig defaults
+
+materials: {}
+  # <name>: {mu: 0.5, restitution: 0.2}
+
+# -----------------------------------------------------------------------------
+# LINKS
+# -----------------------------------------------------------------------------
+links:
+
+  <link_name>:
+    source: "<drawing name / sheet no.>"   # traceability only, not used by loader
+
+    shapes:
+      <shape_name>:
+        box: {from: [0, 0, 0], to: [0, 0, 0]}
+
+    points: {}
+      # <point_name>: [0, 0, 0]
+      # <point_name>: {center_of: <shape_name>}
+
+    # check: {bbox: {from: [0, 0, 0], to: [0, 0, 0]}}
+
+# --- shape cheat-sheet -------------------------------------------------------
+#   plate:      {box: {from: [0, 0, 0], to: [16, 21, "3/4"]}}
+#   wall:       {box: {from: ["plate.x_max - 3/4", 0, "plate.z_max"],
+#                      to:   ["plate.x_max", 21, "plate.z_max + 17"]}}
+#   centered:   {box: {center: ["plate.x_mid", "plate.y_mid", 2], size: [4, 4, 4]}}
+#   rotated:    {box: {center: [0, 0, 0], size: [4, 1, 1]}, rotate: [0, 0, 30]}
+#   pin:        {cylinder: {center: [3, 14, "9-3/4"], axis: y,
+#                           length: 3, diameter: "1/2"}}
+#   shaft:      {cylinder: {from: [0, 0, 0], to: [0, 6, 0], diameter: "1/4"}}
+#   rod:        {capsule: {from: [0, 0, 0], to: [0, 6, 0], diameter: "1/4"}}
+#   ball:       {sphere: {center: [0, 0, 0], diameter: 3}, material: rubber}
+#   cad:        {mesh: {file: Part.STL, file_units: mm}, cfg: {density: 1000}}
+#   twin:       {mirror: <shape_name>, plane: {y: "3/8"}}
+#   visual:     {..., cfg: {has_shape_collision: false}}
+# -----------------------------------------------------------------------------
+
+# -----------------------------------------------------------------------------
+# JOINTS
+#   anchor_parent / anchor_child: a point name from that link's `points`,
+#   or an inline [x, y, z] in that link's frame.
+#   axis is expressed in the parent link's frame.
+#   child_rotate: optional [rx, ry, rz], the child frame's orientation
+#   relative to the parent at joint value zero. Omit if the part is drawn on
+#   its own datum in the same orientation it mounts.
+#   Other keys use Newton's add_joint_* argument names; angles in `units.angle`.
+# -----------------------------------------------------------------------------
+joints:
+
+  <joint_name>:
+    type: free                  # free | fixed | revolute | prismatic | ...
+    parent: world
+    child: <link_name>
+
+  # <joint_name>:
+  #   type: revolute
+  #   parent: <link_name>
+  #   child: <link_name>
+  #   anchor_parent: <point_name>
+  #   anchor_child:  <point_name>
+  #   axis: y
+  #   child_rotate: [0, 0, 0]
+  #   limit_lower: -35
+  #   limit_upper:  35
+  #   limit_ke: 10000.0         # NOT 1.0e4 -- see numbers gotcha above
+  #   limit_kd: 10.0
+  #   friction: 0.01
+  #   armature: 0.001
+  #   collision_filter_parent: false
+
+# -----------------------------------------------------------------------------
+# BANDS (optional) -- tension-only elastic lines, see conventions above.
+# -----------------------------------------------------------------------------
+# bands:
+#   <band_name>:
+#     a: {link: <link_name>, point: <point_name>}
+#     b: {link: <link_name>, point: <point_name>}
+#     rest_length: 4
+#     stiffness: "1/2"
+#     damping: 0.005
+
+# -----------------------------------------------------------------------------
+# SCENE -- where things start in the world, in `units.length`. Kept separate
+# from `links` so a part definition can be reused/instanced without editing its
+# geometry. Only free-jointed links may appear in `spawn`.
+# -----------------------------------------------------------------------------
+scene:
+  ground_plane: true
+  spawn:
+    <link_name>: {at: [0, 0, 0]}
+    # <link_name>: {at: [0, 0, 0], rotate: [0, 0, 0]}
