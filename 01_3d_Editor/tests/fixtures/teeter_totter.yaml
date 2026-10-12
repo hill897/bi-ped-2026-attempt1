@@ -1,0 +1,271 @@
+# =============================================================================
+# Teeter-totter assembly spec                                 schema_version: 2
+#
+# Worked example of the v2 format. See assembly_template.yaml for the full
+# conventions block -- this file assumes them.
+#
+# Short version of the rules that matter while typing:
+#   - inches and degrees, always; no meters anywhere
+#   - fractions as quoted strings: "12-5/8", "3/4", "-5/16"
+#   - "flush with" / "sitting on" / "centered on" -> use a shape reference
+#     ("flat_base.x_max", "ramp_base.y_mid") instead of a typed number
+#   - symmetric pairs -> `mirror`
+#   - a datum that lives on real geometry -> `points: {center_of: ...}`
+#   - type the drawing's overall dimension into `check.bbox` and let the
+#     loader prove you did not fat-finger an offset
+# =============================================================================
+
+schema_version: 2
+
+units:
+  length: in
+  angle: deg
+  force: lbf                    # bands: stiffness in lbf/in, damping in lbf*s/in
+
+defaults:
+  # Anything not set here -> Newton's ShapeConfig defaults.
+  # Spin and rolling friction are zeroed so only a material that sets them has any: a contact uses
+  # the LARGER of its two shapes' values, so Newton's defaults (spin 0.2 in, rolling 0.004 in) would
+  # override the ball's. Spin friction matters a lot here -- the ball rides on the two rail edges, so
+  # 60% of its rolling counts as spinning about each contact's normal.
+  cfg: {mu_torsional: 0, mu_rolling: 0}
+
+materials:
+  # mu_rolling: rolling resistance as a length, in inches (resistance torque = mu_rolling * normal
+  # force). Starting guess -- tune to the real ball. Measured in the sim on a flat floor: 0.01 slows
+  # a rolling ball by about 1.7 in/s^2 (textbook would say 4.4; MuJoCo's soft contacts come in lower).
+  # condim: 6 turns rolling (and spinning) friction on; MuJoCo ignores both at its default of 3.
+  rubber: {mu: 0.5, restitution: 0.2, mu_rolling: 0.01, condim: 6}
+
+# -----------------------------------------------------------------------------
+# LINKS
+# -----------------------------------------------------------------------------
+links:
+
+  base:
+    source: "Base fixture drawing"
+
+    shapes:
+      flat_base:
+        box: {from: [0, 0, 0], to: [16, 21, "3/4"]}
+
+      # Back wall: sits on the deck, spans the full deck width.
+      main_back_wall:
+        box:
+          from: [0, "15-1/2", "flat_base.z_max"]
+          to:   ["flat_base.x_max", "16-1/4", "17-3/4"]
+
+      # Side wall: flush with the outboard edge of the deck, butted into the
+      # front face of the back wall.
+      # NOTE: in the v1 file this was min-corner [15-3/4, 8-5/8, 3/4] with size
+      # [3/4, 6-7/8, 16], which put its outboard face at x = 16-1/2 -- half an
+      # inch past the edge of the 16" deck. Written as a reference it is flush
+      # by construction. If the overhang was real, replace the two x terms with
+      # literals and widen the check.bbox below.
+      side_wall:
+        box:
+          from: ["flat_base.x_max - 3/4", "8-5/8", "flat_base.z_max"]
+          to:   ["flat_base.x_max", "main_back_wall.y_min", "16-3/4"]
+
+      # Ramp stop: 3" pin protruding forward out of the back wall face.
+      stop_1:
+        cylinder:
+          center:   [3, "main_back_wall.y_min - 1-1/2", "9-3/4"]
+          axis:     y
+          length:   3
+          diameter: "1/2"
+
+      # Alternative: the full CAD mesh instead of boxes.
+      # fixture_mesh:
+      #   mesh: {file: Bench_Fixture_2.STL, file_units: mm}
+      #   cfg:  {mu: 0.6, density: 1000}
+
+    points:
+      # No shape in this link sits on the ramp pivot axis, so it stays a
+      # literal off the drawing.
+      pivot: [6, "14-3/4", "11-3/4"]
+      # Rubber-band hook on the back-wall face, below the ramp's left end.
+      # NOT on the drawing -- placeholder until the real hook/screw location
+      # is decided.
+      band_hook: [1, "main_back_wall.y_min", 6]
+      # Deck spot under the ramp's rope hook, where the hanging box's slide
+      # starts: box_drive's value is the box's height above the deck.
+      # Stand-in for the real motor -- placeholder like the band hook.
+      box_track: ["11-1/4", "14-3/4", "flat_base.z_max"]
+
+    check:
+      bbox: {from: [0, 0, 0], to: [16, 21, "17-3/4"]}
+
+  ramp:
+    source: "Ramp drawing"
+
+    shapes:
+      end_stop_1:
+        box: {from: [0, 0, 0], to: ["5/16", "3/4", 4]}
+
+      ramp_base:
+        box:
+          from: ["end_stop_1.x_max", 0, 0]
+          to:   ["end_stop_1.x_max + 12", "3/4", "1-7/16"]
+
+      side_wall_1:
+        box:
+          from: ["ramp_base.x_min", "-5/16", "1-3/16"]
+          to:   ["ramp_base.x_max", "ramp_base.y_min", "1-15/16"]
+
+      # Both pairs are exact mirrors: the side walls about the deck
+      # centerline, the end stops about the pivot.
+      side_wall_2:
+        mirror: side_wall_1
+        plane:  {y: "ramp_base.y_mid"}
+
+      end_stop_2:
+        mirror: end_stop_1
+        plane:  {x: "6-5/16"}
+
+      # Visual only. Overall length 3" -> it protrudes 1-1/8" past each side
+      # wall, which is why check.bbox ignores it below.
+      pivot_pin:
+        cylinder:
+          center:   ["6-5/16", "ramp_base.y_mid", "1/2"]
+          axis:     y
+          length:   3
+          diameter: "1/4"
+        cfg: {has_shape_collision: false}
+
+    points:
+      # The pivot axis IS the pin axis, so bind it and it cannot disagree.
+      # (In the v1 file this point was typed as [6-5/16, 1-1/2, 1/2]; y = 1-1/2
+      # is outside the ramp's entire y envelope of -5/16 .. 1-1/16, and 1-1/8"
+      # off the pin, which would have shifted the ramp along the hinge.)
+      pivot: {center_of: pivot_pin}
+      # Rubber-band hook: underside of the back rail, 1" in from the left end,
+      # so the band runs straight down the back-wall face to base.band_hook.
+      # Placeholder, like base.band_hook.
+      band_hook: [1, "side_wall_2.y_max", "side_wall_2.z_min"]
+      # Rope tie: underside of the ramp base, just inboard of the right end stop.
+      rope_hook: [12, "ramp_base.y_mid", "ramp_base.z_min"]
+
+    check:
+      bbox:   {from: [0, "-5/16", 0], to: ["12-5/8", "1-1/16", 4]}
+      ignore: [pivot_pin]
+
+  # Hanging box on the end of the rope. The control slides it up and down
+  # (joint box_drive); lowering it pulls the ramp's right end down.
+  box:
+    shapes:
+      block:
+        box: {from: ["-5/8", "-5/8", 0], to: ["5/8", "5/8", "1-1/4"]}
+
+    points:
+      bottom:    [0, 0, 0]
+      rope_hook: [0, 0, "block.z_max"]
+
+    check:
+      bbox: {from: ["-5/8", "-5/8", 0], to: ["5/8", "5/8", "1-1/4"]}
+
+  ball:
+    shapes:
+      # Was 3" -- centered on the ramp it overlapped the back wall by 3/4".
+      # At 1-1/4" it clears the wall face (y = 15-1/2) by 1/8".
+      ball:
+        sphere:   {center: [0, 0, 0], diameter: "1-1/4"}
+        material: rubber
+
+    check:
+      bbox: {from: ["-5/8", "-5/8", "-5/8"], to: ["5/8", "5/8", "5/8"]}
+
+# -----------------------------------------------------------------------------
+# JOINTS
+# -----------------------------------------------------------------------------
+joints:
+
+  base_free:
+    type: free
+    parent: world
+    child: base
+
+  ramp_pivot:
+    type: revolute
+    parent: base
+    child: ramp
+    anchor_parent: pivot
+    anchor_child:  pivot
+    axis: y
+    # child_rotate: [0, 0, 0]   # ramp is drawn level, mounts level -> omit
+    limit_lower: -35
+    limit_upper:  35
+    limit_ke: 10000.0           # NOT 1.0e4 -- PyYAML reads that as a string
+    limit_kd: 10.0
+    friction: 0.01
+    armature: 0.001
+    collision_filter_parent: false
+
+  # The control input: a vertical slide holding the box, driven to a target
+  # height (joint value = box bottom above the deck, inches). A stiff position
+  # drive stands in for the motor. For prismatic joints the gains are in file
+  # units: target_ke / limit_ke in lbf/in, target_kd / limit_kd in lbf*s/in.
+  box_drive:
+    type: prismatic
+    parent: base
+    child: box
+    anchor_parent: box_track
+    anchor_child:  bottom
+    axis: z
+    start: "6-1/2"              # rope just slack with the ramp resting on stop_1
+    target_pos: "6-1/2"
+    target_ke: 50
+    target_kd: "1/2"
+    limit_lower: 1              # rope pulls the ramp to about its -35 deg limit here
+    limit_upper: 7
+
+  ball_free:
+    type: free
+    parent: world
+    child: ball
+
+# No `articulations:` section -- the joint graph already says that base and
+# ramp form one tree rooted at world, and ball forms another.
+
+# -----------------------------------------------------------------------------
+# BANDS -- tension-only elastic lines between two link points (rubber bands,
+# and the rope, which is just a stiff one). Pulls with
+# stiffness * stretch (+ damping * stretch rate); slack below rest_length.
+# -----------------------------------------------------------------------------
+bands:
+
+  # Holds the ramp's left end down on base.stop_1 (-21.7 deg) until a control
+  # pushes it the other way. Starting values, tune to the real band: sim gives
+  # 0.21 lbf resting on the stop, 2.7 lbf at the +35 deg limit, where the
+  # control needs about 1.2 N*m to hold the ramp over.
+  rubber_band:
+    a: {link: base, point: band_hook}
+    b: {link: ramp, point: band_hook}
+    rest_length: 4                # unstretched, inches
+    stiffness: "1/2"              # lbf per inch of stretch
+    damping: 0.005                # lbf per in/s of stretch rate
+
+  # Rope from the ramp's right end down to the hanging box. Same tension-only
+  # line as a band, just stiff: it goes slack when the box is raised and the
+  # rubber band takes over. Taut at box heights below about 6.4".
+  rope:
+    a: {link: ramp, point: rope_hook}
+    b: {link: box,  point: rope_hook}
+    rest_length: 5
+    stiffness: 20
+    damping: "1/10"
+
+# -----------------------------------------------------------------------------
+# SCENE -- world-frame starting poses, in inches.
+# `ramp` is deliberately absent: it is a revolute child, so its pose comes
+# from ramp_pivot. A spawn entry for it would be dead data and the loader
+# hard-errors on one.
+# -----------------------------------------------------------------------------
+scene:
+  ground_plane: true
+  spawn:
+    base: {at: [0, 0, 0]}
+    # Dropped over the low end of the ramp, on the pivot's y plane.
+    # The ball rides on the side-wall rails (tops at world z = 13-3/16);
+    # center = rail top + 2" drop + 5/8" radius.
+    ball: {at: [2, "14-3/4", "13-3/16 + 2 + 5/8"]}

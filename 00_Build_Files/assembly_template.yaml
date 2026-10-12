@@ -54,6 +54,11 @@
 #
 # sphere ..... center + diameter.
 #
+# ellipsoid .. center + size, where size is the FULL [x, y, z] diameters along
+#              the shape's own axes. Optional `rotate`. Loader: Newton's
+#              add_shape_ellipsoid(a, b, c) takes the half sizes; envelope
+#              half-extent on world axis i is sqrt(sum_j (R[i][j] * half[j])^2).
+#
 # mesh ....... `file` is relative to this YAML; `file_units` = the units the
 #              mesh was exported in. Optional `center` to offset it.
 #
@@ -128,11 +133,11 @@ materials: {}
 # -----------------------------------------------------------------------------
 links:
 
-  <link_name>:
+  biped:
     source: "<drawing name / sheet no.>"   # traceability only, not used by loader
 
     shapes:
-      <shape_name>:
+      hub:
         box: {from: [0, 0, 0], to: [0, 0, 0]}
 
     points: {}
@@ -152,6 +157,7 @@ links:
 #   shaft:      {cylinder: {from: [0, 0, 0], to: [0, 6, 0], diameter: "1/4"}}
 #   rod:        {capsule: {from: [0, 0, 0], to: [0, 6, 0], diameter: "1/4"}}
 #   ball:       {sphere: {center: [0, 0, 0], diameter: 3}, material: rubber}
+#   egg:        {ellipsoid: {center: [0, 0, 0], size: [3, 2, 2]}}
 #   cad:        {mesh: {file: Part.STL, file_units: mm}, cfg: {density: 1000}}
 #   twin:       {mirror: <shape_name>, plane: {y: "3/8"}}
 #   visual:     {..., cfg: {has_shape_collision: false}}

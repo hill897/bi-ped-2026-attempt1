@@ -1,0 +1,302 @@
+// The editor's single source of truth: the assembly doc (a plain object that
+// mirrors the YAML), undo/redo, the current selection, and validation.
+// Every change goes through `store.edit(fn)`; listeners re-render from scratch.
+
+import { resolveAssembly, kindOf } from './resolve.js';
+import { renameRef, refsOf, evalExpr } from './expr.js';
+
+export const LENGTH_UNITS = ['in', 'mm', 'ft'];          // what the Python loader's TO_M knows
+export const FORCE_UNITS = ['N', 'lbf'];
+export const JOINT_TYPES = ['free', 'fixed', 'revolute', 'prismatic', 'ball', 'd6', 'distance'];
+
+/** A fresh one-link assembly. */
+export function blankDoc() {
+  return {
+    schema_version: 2,
+    units: { length: 'in', angle: 'deg' },
+    defaults: { cfg: {} },
+    materials: {},
+    links: { body: { shapes: {}, points: {} } },
+    joints: { body_free: { type: 'free', parent: 'world', child: 'body' } },
+    scene: { ground_plane: true, spawn: { body: { at: [0, 0, 0] } } },
+  };
+}
+
+const clone = (o) => JSON.parse(JSON.stringify(o));
+
+export function uniqueName(base, taken) {
+  const set = new Set(taken);
+  if (!set.has(base)) return base;
+  for (let i = 2; ; i++) if (!set.has(`${base}_${i}`)) return `${base}_${i}`;
+}
+
+class Store {
+  constructor() {
+    this.doc = blankDoc();
+    this.fileName = null;      // e.g. "biped.yaml" in 00_Build_Files
+    this.dirty = false;
+    this.undoStack = [];
+    this.redoStack = [];
+    this.lastMerge = null;
+    this.selection = null;     // {type: 'shape'|'point'|'link'|'joint'|'band'|'scene'|'settings', link?, name?}
+    this.preview = {};         // joint name -> preview value (view only)
+    this.listeners = new Set();
+    this.resolved = resolveAssembly(this.doc);
+    this.problems = validate(this.doc, this.resolved);
+  }
+
+  subscribe(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+
+  notify(why) {
+    this.resolved = resolveAssembly(this.doc, this.preview);
+    this.problems = validate(this.doc, this.resolved);
+    for (const fn of this.listeners) fn(why);
+  }
+
+  /**
+   * Change the doc. `merge`: consecutive edits with the same key collapse into one
+   * undo step (used while dragging the gizmo or a slider).
+   */
+  edit(fn, { merge = null } = {}) {
+    const before = JSON.stringify(this.doc);
+    try {
+      fn(this.doc);
+    } catch (e) {
+      this.doc = JSON.parse(before);
+      throw e;
+    }
+    if (JSON.stringify(this.doc) === before) return;
+    if (!(merge && merge === this.lastMerge)) {
+      this.undoStack.push(before);
+      if (this.undoStack.length > 200) this.undoStack.shift();
+      this.redoStack = [];
+    }
+    this.lastMerge = merge;
+    this.dirty = true;
+    this.fixSelection();
+    this.notify('edit');
+  }
+
+  /** Break a merge run (call at the end of a drag). */
+  endMerge() { this.lastMerge = null; }
+
+  undo() {
+    if (!this.undoStack.length) return;
+    this.redoStack.push(JSON.stringify(this.doc));
+    this.doc = JSON.parse(this.undoStack.pop());
+    this.lastMerge = null;
+    this.dirty = true;
+    this.fixSelection();
+    this.notify('undo');
+  }
+
+  redo() {
+    if (!this.redoStack.length) return;
+    this.undoStack.push(JSON.stringify(this.doc));
+    this.doc = JSON.parse(this.redoStack.pop());
+    this.lastMerge = null;
+    this.dirty = true;
+    this.fixSelection();
+    this.notify('redo');
+  }
+
+  load(doc, fileName) {
+    this.doc = doc;
+    this.fileName = fileName;
+    this.undoStack = [];
+    this.redoStack = [];
+    this.preview = {};
+    this.dirty = false;
+    this.selection = null;
+    this.notify('load');
+  }
+
+  select(sel) {
+    this.selection = sel;
+    for (const fn of this.listeners) fn('select');
+  }
+
+  setPreview(joint, value) {
+    if (value === null) delete this.preview[joint];
+    else this.preview[joint] = value;
+    this.notify('preview');
+  }
+
+  /** Drop the selection if what it points at no longer exists. */
+  fixSelection() {
+    const s = this.selection, d = this.doc;
+    if (!s) return;
+    const ok = {
+      shape: () => d.links?.[s.link]?.shapes?.[s.name] !== undefined,
+      point: () => d.links?.[s.link]?.points?.[s.name] !== undefined,
+      link: () => d.links?.[s.name] !== undefined,
+      joint: () => d.joints?.[s.name] !== undefined,
+      band: () => d.bands?.[s.name] !== undefined,
+    }[s.type];
+    if (ok && !ok()) this.selection = null;
+  }
+
+  // --- convenience getters ---------------------------------------------------
+  get sel() { return this.selection; }
+  shapeDef(link, name) { return this.doc.links?.[link]?.shapes?.[name]; }
+  /** The link new prims go into: the selected item's link, else the first link. */
+  activeLink() {
+    const s = this.selection;
+    if (s?.link && this.doc.links?.[s.link]) return s.link;
+    if (s?.type === 'link' && this.doc.links?.[s.name]) return s.name;
+    return Object.keys(this.doc.links || {})[0] ?? null;
+  }
+}
+
+export const store = new Store();
+
+// --- renames (keep every reference pointing at the right thing) -------------------
+
+/** Rename a key in an object, keeping key order. */
+export function renameKey(obj, from, to) {
+  const out = {};
+  for (const [k, v] of Object.entries(obj)) out[k === from ? to : k] = v;
+  for (const k of Object.keys(obj)) delete obj[k];
+  Object.assign(obj, out);
+}
+
+/** Apply `f` to every leaf string in a value (arrays / maps walked). */
+function mapStrings(v, f) {
+  if (typeof v === 'string') return f(v);
+  if (Array.isArray(v)) return v.map((x) => mapStrings(x, f));
+  if (v && typeof v === 'object') {
+    for (const k of Object.keys(v)) v[k] = mapStrings(v[k], f);
+    return v;
+  }
+  return v;
+}
+
+export function renameShape(doc, link, from, to) {
+  const L = doc.links[link];
+  renameKey(L.shapes, from, to);
+  // expressions anywhere in the link (shapes, points, check)
+  for (const k of ['shapes', 'points', 'check']) if (L[k]) L[k] = mapStrings(L[k], (s) => renameRef(s, from, to));
+  for (const s of Object.values(L.shapes)) if (s?.mirror === from) s.mirror = to;
+  for (const p of Object.values(L.points || {})) if (p?.center_of === from) p.center_of = to;
+  if (L.check?.ignore) L.check.ignore = L.check.ignore.map((n) => (n === from ? to : n));
+}
+
+export function renamePoint(doc, link, from, to) {
+  renameKey(doc.links[link].points, from, to);
+  for (const j of Object.values(doc.joints || {})) {
+    if (j.parent === link && j.anchor_parent === from) j.anchor_parent = to;
+    if (j.child === link && j.anchor_child === from) j.anchor_child = to;
+  }
+  for (const b of Object.values(doc.bands || {})) for (const e of [b.a, b.b]) if (e?.link === link && e.point === from) e.point = to;
+}
+
+export function renameLink(doc, from, to) {
+  renameKey(doc.links, from, to);
+  for (const j of Object.values(doc.joints || {})) {
+    if (j.parent === from) j.parent = to;
+    if (j.child === from) j.child = to;
+  }
+  for (const b of Object.values(doc.bands || {})) for (const e of [b.a, b.b]) if (e?.link === from) e.link = to;
+  if (doc.scene?.spawn?.[from] !== undefined) renameKey(doc.scene.spawn, from, to);
+}
+
+/** Shapes in `link` whose definition depends on `name` (refs, mirror, transitively). */
+export function dependents(doc, link, name) {
+  const shapes = doc.links[link]?.shapes || {};
+  const direct = (n) => Object.keys(shapes).filter((k) => {
+    const d = shapes[k];
+    return d?.mirror === n || refsIn(d).includes(n);
+  });
+  const out = new Set(), todo = [name];
+  while (todo.length) for (const k of direct(todo.pop())) if (!out.has(k) && k !== name) { out.add(k); todo.push(k); }
+  return [...out];
+}
+
+function refsIn(v) {
+  const out = [];
+  mapStrings(clone(v ?? null), (s) => { out.push(...refsOf(s).map((r) => r.shape)); return s; });
+  return out;
+}
+
+export function deleteShape(doc, link, name) {
+  delete doc.links[link].shapes[name];
+}
+
+export function deleteLink(doc, name) {
+  delete doc.links[name];
+  for (const [n, j] of Object.entries(doc.joints || {})) if (j.parent === name || j.child === name) delete doc.joints[n];
+  for (const [n, b] of Object.entries(doc.bands || {})) if (b.a?.link === name || b.b?.link === name) delete doc.bands[n];
+  if (doc.scene?.spawn) delete doc.scene.spawn[name];
+}
+
+/** Every name used for links / joints / bands (they share one namespace in the spec). */
+export const topNames = (doc) => [...Object.keys(doc.links || {}), ...Object.keys(doc.joints || {}), ...Object.keys(doc.bands || {})];
+
+// --- validation: the loader's hard errors, found before the loader sees them ---------
+export function validate(doc, r) {
+  const out = [];
+  const err = (msg, sel) => out.push({ level: 'error', msg, sel });
+  const warn = (msg, sel) => out.push({ level: 'warn', msg, sel });
+  const info = (msg, sel) => out.push({ level: 'info', msg, sel });
+
+  if (doc.schema_version !== 2) err('schema_version must be 2', { type: 'settings' });
+  if ('articulations' in doc) err('remove the `articulations:` section -- it is derived from the joint graph', { type: 'settings' });
+  if (doc.units?.angle !== 'deg') err('units.angle must be deg', { type: 'settings' });
+  if (!LENGTH_UNITS.includes(doc.units?.length)) err(`units.length must be one of ${LENGTH_UNITS.join(', ')}`, { type: 'settings' });
+
+  const links = doc.links || {}, joints = doc.joints || {}, bands = doc.bands || {};
+  for (const n of Object.keys(links)) if (n in joints) err(`"${n}" is both a link and a joint name`, { type: 'link', name: n });
+  if (!Object.keys(links).length) warn('no links yet', null);
+
+  let hasEllipsoid = false;
+  for (const [ln, L] of Object.entries(r.links)) {
+    for (const [sn, s] of Object.entries(L.shapes)) {
+      if (s.error) err(`${ln}.${sn}: ${s.error}`, { type: 'shape', link: ln, name: sn });
+      if (s.kind === 'mesh') warn(`${ln}.${sn}: mesh shapes are not drawn or bbox-checked by the editor`, { type: 'shape', link: ln, name: sn });
+      if (kindOf(links[ln].shapes[sn]) === 'ellipsoid') hasEllipsoid = true;
+    }
+    for (const [pn, p] of Object.entries(L.points)) if (p.error) err(`${ln} point ${pn}: ${p.error}`, { type: 'point', link: ln, name: pn });
+    const c = L.check;
+    if (c.error) err(`${ln} check.bbox: ${c.error}`, { type: 'link', name: ln });
+    else if (c.ok === false) err(`${ln} check.bbox mismatch -- shapes span ${fmtBox(c.env)}, check says ${fmtBox(c.want)}`, { type: 'link', name: ln });
+  }
+  if (hasEllipsoid) info('ellipsoid shapes need the ellipsoid branch in your Python loader (see 01_3d_Editor/README.md)', null);
+
+  // joints
+  const childOf = {};
+  for (const [jn, j] of Object.entries(joints)) {
+    const sel = { type: 'joint', name: jn };
+    if (!j || typeof j !== 'object') { err(`joint ${jn} is empty`, sel); continue; }
+    if (!JOINT_TYPES.includes(j.type)) err(`joint ${jn}: unknown type "${j.type}"`, sel);
+    if (j.parent !== 'world' && !(j.parent in links)) err(`joint ${jn}: parent "${j.parent}" is not a link`, sel);
+    if (!(j.child in links)) err(`joint ${jn}: child "${j.child}" is not a link`, sel);
+    if (j.parent === j.child) err(`joint ${jn}: parent and child are the same link`, sel);
+    if (childOf[j.child]) err(`link "${j.child}" is the child of two joints (${childOf[j.child]}, ${jn})`, sel);
+    childOf[j.child] = jn;
+    if (j.start !== undefined && !['revolute', 'prismatic'].includes(j.type)) err(`joint ${jn}: \`start\` needs a revolute or prismatic joint`, sel);
+    if (r.joints[jn]?.error) err(`joint ${jn}: ${r.joints[jn].error}`, sel);
+  }
+  const reached = new Set(Object.keys(r.joints).map((jn) => joints[jn]?.child));
+  for (const ln of Object.keys(links)) if (!reached.has(ln)) err(`link "${ln}" has no joint path to world`, { type: 'link', name: ln });
+
+  // spawn
+  for (const n of Object.keys(doc.scene?.spawn || {})) {
+    if (!Object.values(joints).some((j) => j?.child === n && j.type === 'free')) {
+      err(`scene.spawn["${n}"]: only free-joint children get a spawn pose`, { type: 'scene' });
+    }
+  }
+
+  // bands
+  if (Object.keys(bands).length && !doc.units?.force) err('bands need units.force (N or lbf)', { type: 'settings' });
+  for (const [bn, b] of Object.entries(bands)) {
+    const sel = { type: 'band', name: bn };
+    if (r.bands[bn]?.error) err(`band ${bn}: ${r.bands[bn].error}`, sel);
+    for (const k of ['rest_length', 'stiffness']) {
+      if (b?.[k] === undefined) err(`band ${bn}: needs ${k}`, sel);
+      else try { evalExpr(b[k]); } catch (e) { err(`band ${bn}.${k}: ${e.message}`, sel); }
+    }
+  }
+  return out;
+}
+
+const fmtBox = (b) => (b ? `[${b[0].map((x) => +x.toFixed(4)).join(', ')}] .. [${b[1].map((x) => +x.toFixed(4)).join(', ')}]` : 'nothing');

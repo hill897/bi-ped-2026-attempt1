@@ -1,0 +1,492 @@
+// Right-hand panel: edit whatever is selected.
+
+import { store, uniqueName, topNames, renameShape, renamePoint, renameLink, renameKey, dependents, deleteLink, JOINT_TYPES, LENGTH_UNITS, FORCE_UNITS } from '../model/doc.js';
+import { kindOf } from '../model/resolve.js';
+import { showLen, formatLen, formatAngle, refsOf, evalExpr } from '../model/expr.js';
+import { eulerOf } from '../model/math3.js';
+import {
+  convertBoxForm, convertAxisForm, numericDef, reframeShape, translateShape, linkValue, unitInfo,
+} from '../model/ops.js';
+import { el, row, line, btn, section, textField, exprField, vecField, selectField, checkField, kvField, rerender } from './widgets.js';
+import { tryEdit, status, ui } from './uistate.js';
+import { hooks, deleteShapeUI, duplicateShape, mirrorTwin, moveShapeToLink, attachLink } from './actions.js';
+import { linkColor } from '../view/meshes.js';
+
+const NAME_OK = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const SHAPE_CFG_KEYS = ['density', 'mu', 'restitution', 'mu_rolling', 'mu_torsional', 'condim', 'has_shape_collision', 'ke', 'kd', 'kf', 'thickness', 'is_visible', 'collision_group'];
+const JOINT_ARG_KEYS = ['limit_lower', 'limit_upper', 'limit_ke', 'limit_kd', 'target_pos', 'target_ke', 'target_kd', 'friction', 'armature', 'collision_filter_parent', 'effort_limit', 'velocity_limit'];
+const JOINT_CORE = ['type', 'parent', 'child', 'anchor_parent', 'anchor_child', 'axis', 'child_rotate', 'start'];
+const AXES = ['x', 'y', 'z', '-x', '-y', '-z'];
+
+const fmtVec = (v) => `[${v.map(showLen).join(', ')}]`;
+const hasAnyRef = (v) => refsOf(JSON.stringify(v ?? null)).length > 0;
+
+function checkName(n, taken, what) {
+  if (!NAME_OK.test(n)) { status(`${what} names: letters, digits and _ (not starting with a digit)`, 'err'); return false; }
+  if (taken.includes(n)) { status(`"${n}" is already used`, 'err'); return false; }
+  return true;
+}
+
+/** Ref menu entries "<shape>.<axis>_<face>" for one axis (or all), skipping `self`. */
+function refOptions(link, self, axisIndex) {
+  const names = Object.keys(store.doc.links[link]?.shapes || {}).filter((n) => n !== self && !dependents(store.doc, link, self ?? '').includes(n));
+  const axes = axisIndex === undefined ? ['x', 'y', 'z'] : ['xyz'[axisIndex]];
+  return names.flatMap((n) => axes.flatMap((a) => ['min', 'mid', 'max'].map((f) => `${n}.${a}_${f}`)));
+}
+
+// --- axis picker (x | -y | [vx, vy, vz]) ----------------------------------------------
+function axisField(value, onCommit, key) {
+  const isVec = Array.isArray(value);
+  const s = selectField([...AXES, ['custom', 'vector…']], isVec ? 'custom' : value ?? 'z', (v) => onCommit(v === 'custom' ? [1, 0, 0] : v), key);
+  return isVec ? el('div', {}, s, vecField(value, onCommit, `${key}.v`)) : s;
+}
+
+function optionalVec(label, value, onCommit, key, note) {
+  if (value === undefined) return row(label, line(btn(`+ add ${label}`, () => onCommit([0, 0, 0]))), note && el('div', { class: 'note', text: note }));
+  return row(label, vecField(value, onCommit, key), line(btn('remove', () => onCommit(undefined), { class: 'danger' })));
+}
+
+// =====================================================================================
+// SHAPE
+// =====================================================================================
+function shapePanel({ link, name }) {
+  const doc = store.doc, def = doc.links[link].shapes[name];
+  const L = store.resolved.links[link], s = L.shapes[name];
+  const kind = kindOf(def);
+  const set = (fn) => tryEdit((d) => fn(d.links[link].shapes[name]));
+  const out = [el('div', { class: 'ins-title' }, el('span', { class: 'swatch', style: `background:${linkColor(doc, link)}` }), name, el('span', { class: 'kind', text: kind === 'mirror' ? `mirror of ${def.mirror}` : kind }))];
+
+  out.push(row('Name', textField(name, (n) => {
+    n = n.trim();
+    if (!checkName(n, Object.keys(doc.links[link].shapes), 'Shape')) return;
+    if (tryEdit((d) => renameShape(d, link, name, n))) store.select({ type: 'shape', link, name: n });
+  }, 'name')));
+  out.push(row('Link', selectField(Object.keys(doc.links), link, (to) => moveShapeToLink(link, name, to), 'link')));
+
+  if (s.error) out.push(el('div', { class: 'note', style: 'color:var(--err)', text: `⚠ ${s.error}` }));
+
+  const geo = section('Geometry');
+  out.push(geo);
+  const ref = L.ref;
+  const g = def[kind] || {};
+  const vec = (label, field) => row(label, vecField(g[field], (v) => set((sd) => { sd[kind][field] = v; }), `g.${field}`, {
+    ref, refOptions: (i) => refOptions(link, name, i),
+    onLink: (i, r) => set((sd) => { sd[kind][field][i] = linkValue(sd[kind][field][i], r, ref); }),
+  }));
+  const num = (label, field) => row(label, exprField(g[field], (v) => set((sd) => { sd[kind][field] = v; }), `g.${field}`, {
+    ref, refOptions: refOptions(link, name), onLink: (r) => set((sd) => { sd[kind][field] = linkValue(sd[kind][field], r, ref); }),
+  }));
+  const needsGood = (fn) => (s.error ? status('fix the shape first', 'err') : fn());
+
+  if (kind === 'box') {
+    const form = 'from' in g ? 'from' : 'min' in g ? 'min' : 'center';
+    geo.append(row('Form', selectField([['from', 'from + to (corners)'], ['min', 'min + size'], ['center', 'center + size']], form,
+      (f) => needsGood(() => set((sd) => Object.assign(sd, convertBoxForm(sd, s, f)))), 'form')));
+    if (form === 'from') geo.append(vec('From', 'from'), vec('To', 'to'));
+    if (form === 'min') geo.append(vec('Min', 'min'), vec('Size', 'size'));
+    if (form === 'center') geo.append(vec('Center', 'center'), vec('Size', 'size'));
+  } else if (kind === 'sphere') {
+    geo.append(vec('Center', 'center'), num('Diameter', 'diameter'));
+  } else if (kind === 'ellipsoid') {
+    geo.append(vec('Center', 'center'), vec('Size', 'size'), el('div', { class: 'note', text: 'Size = full diameters along the shape\'s own x, y, z.' }));
+  } else if (kind === 'cylinder' || kind === 'capsule') {
+    const form = 'from' in g ? 'from' : 'center';
+    geo.append(row('Form', selectField([['center', 'center + axis + length'], ['from', 'from + to (end centers)']], form,
+      (f) => needsGood(() => set((sd) => Object.assign(sd, convertAxisForm(sd, s, f)))), 'form')));
+    if (form === 'from') geo.append(vec('From', 'from'), vec('To', 'to'));
+    else geo.append(vec('Center', 'center'), row('Axis', axisField(g.axis ?? 'z', (v) => set((sd) => { sd[kind].axis = v; }), 'g.axis')), num('Length', 'length'));
+    geo.append(num('Diameter', 'diameter'));
+    if (kind === 'capsule') geo.append(el('div', { class: 'note', text: 'Capsule length is overall, tip to tip.' }));
+  } else if (kind === 'mesh') {
+    geo.append(row('File', textField(g.file, (v) => set((sd) => { sd.mesh.file = v; }), 'g.file')),
+      row('File units', selectField(['mm', 'in', 'm', 'ft'], g.file_units, (v) => set((sd) => { sd.mesh.file_units = v; }), 'g.fu')),
+      vec('Center', 'center'),
+      el('div', { class: 'note', text: 'Mesh shapes are kept and saved, but not drawn by the editor.' }));
+  } else if (kind === 'mirror') {
+    const [pAxis, pVal] = Object.entries(def.plane || { y: 0 })[0];
+    geo.append(
+      row('Source', selectField(Object.keys(doc.links[link].shapes).filter((n) => n !== name), def.mirror, (v) => set((sd) => { sd.mirror = v; }), 'm.src')),
+      row('Plane axis', selectField(['x', 'y', 'z'], pAxis, (a) => set((sd) => { sd.plane = { [a]: pVal }; }), 'm.axis')),
+      row('Plane at', exprField(pVal, (v) => set((sd) => { sd.plane = { [pAxis]: v }; }), 'm.at', {
+        ref, refOptions: refOptions(link, name, 'xyz'.indexOf(pAxis)), onLink: (r) => set((sd) => { sd.plane = { [pAxis]: linkValue(pVal, r, ref) }; }),
+      })),
+      el('div', { class: 'note', text: 'A mirror copies its source across the plane. Move / resize the source; the twin follows.' }),
+    );
+  }
+
+  if (kind !== 'mirror' && kind !== 'sphere') {
+    const lockedBox = kind === 'box' && !('center' in g);
+    geo.append(lockedBox && def.rotate === undefined
+      ? row('Rotate', el('div', { class: 'note', text: 'from/to and min/size boxes can\'t rotate -- switch Form to center + size, or just use the rotate gizmo (E), which converts it.' }))
+      : optionalVec('Rotate', def.rotate, (v) => set((sd) => { if (v === undefined) delete sd.rotate; else sd.rotate = v; }), 'rot',
+        kind === 'cylinder' || kind === 'capsule' ? 'Usually not needed: set the axis instead.' : 'Degrees, extrinsic X then Y then Z, about the shape center.'));
+  }
+
+  // material / cfg
+  const mats = Object.keys(doc.materials || {});
+  const phys = section('Physics');
+  out.push(phys);
+  phys.append(row('Material', selectField([['', '(none)'], ...mats], def.material ?? '', (v) => set((sd) => { if (v) sd.material = v; else delete sd.material; }), 'mat')));
+  phys.append(row('Collides', checkField(def.cfg?.has_shape_collision !== false, (on) => set((sd) => {
+    sd.cfg ||= {};
+    if (on) delete sd.cfg.has_shape_collision; else sd.cfg.has_shape_collision = false;
+    if (!Object.keys(sd.cfg).length) delete sd.cfg;
+  }), 'collision shape (off = visual only)', 'coll')));
+  phys.append(row('cfg', kvField(def.cfg, (o) => set((sd) => { if (Object.keys(o).length) sd.cfg = o; else delete sd.cfg; }), 'cfg', SHAPE_CFG_KEYS)));
+
+  if (!s.error) {
+    out.push(section('Resolved (link frame)',
+      el('div', { class: 'readout' }, `center ${fmtVec(s.c)}`, el('br'), `min    ${fmtVec(s.aabb[0])}`, el('br'), `max    ${fmtVec(s.aabb[1])}`)));
+  }
+
+  const deps = dependents(doc, link, name);
+  out.push(section('Actions', el('div', { class: 'actions' },
+    btn('Align… (A)', () => hooks.startTool('align1'), { title: 'Click a face of this shape, then a face of another shape' }),
+    btn('Duplicate (Ctrl+D)', () => duplicateShape(link, name)),
+    btn('Mirror twin', () => mirrorTwin(link, name)),
+    btn('Add center point', () => {
+      const n = uniqueName(`${name}_center`, Object.keys(doc.links[link].points || {}));
+      if (tryEdit((d) => { d.links[link].points ||= {}; d.links[link].points[n] = { center_of: name }; })) store.select({ type: 'point', link, name: n });
+    }),
+    btn('Freeze to numbers', () => needsGood(() => set((sd) => {
+      const nd = numericDef(sd, s);
+      for (const k of Object.keys(sd)) delete sd[k];
+      Object.assign(sd, nd);
+    })), { title: 'Replace refs / mirror with plain numbers (same geometry)' }),
+    btn('Delete', () => deleteShapeUI(link, name), { class: 'danger' }),
+  ), deps.length ? el('div', { class: 'note', text: `Used by: ${deps.join(', ')}` }) : null));
+  return out;
+}
+
+// =====================================================================================
+// POINT
+// =====================================================================================
+function pointPanel({ link, name }) {
+  const doc = store.doc, p = doc.links[link].points[name], L = store.resolved.links[link], rp = L.points[name];
+  const set = (v) => tryEdit((d) => { d.links[link].points[name] = v; });
+  const isCenter = p && typeof p === 'object' && !Array.isArray(p);
+  const out = [el('div', { class: 'ins-title' }, '● ', name, el('span', { class: 'kind', text: `point on ${link}` }))];
+  out.push(row('Name', textField(name, (n) => {
+    n = n.trim();
+    if (!checkName(n, Object.keys(doc.links[link].points), 'Point')) return;
+    if (tryEdit((d) => renamePoint(d, link, name, n))) store.select({ type: 'point', link, name: n });
+  }, 'name')));
+  out.push(row('Kind', selectField([['xyz', 'x, y, z'], ['center', 'center of a shape']], isCenter ? 'center' : 'xyz', (k) => {
+    if (k === 'center') set({ center_of: Object.keys(doc.links[link].shapes)[0] });
+    else set(rp?.p ? rp.p.map(formatLen) : [0, 0, 0]);
+  }, 'kind')));
+  if (isCenter) {
+    out.push(row('Shape', selectField(Object.keys(doc.links[link].shapes), p.center_of, (v) => set({ center_of: v }), 'co')));
+  } else {
+    out.push(row('Position', vecField(p, set, 'pos', {
+      ref: L.ref, refOptions: (i) => refOptions(link, null, i), onLink: (i, r) => { const v = [...p]; v[i] = linkValue(v[i], r, L.ref); set(v); },
+    })));
+  }
+  if (rp?.error) out.push(el('div', { class: 'note', style: 'color:var(--err)', text: rp.error }));
+  else {
+    const P = store.resolved.poses[link];
+    const w = P.p.map((x, i) => x + P.R[i][0] * rp.p[0] + P.R[i][1] * rp.p[1] + P.R[i][2] * rp.p[2]);
+    out.push(section('Resolved', el('div', { class: 'readout' }, `link  ${fmtVec(rp.p)}`, el('br'), `world ${fmtVec(w)}`)));
+  }
+  const users = [
+    ...Object.entries(doc.joints || {}).filter(([, j]) => (j.parent === link && j.anchor_parent === name) || (j.child === link && j.anchor_child === name)).map(([n]) => `joint ${n}`),
+    ...Object.entries(doc.bands || {}).filter(([, b]) => [b.a, b.b].some((e) => e?.link === link && e.point === name)).map(([n]) => `band ${n}`),
+  ];
+  out.push(section('Actions', el('div', { class: 'actions' }, btn('Delete', () => {
+    if (users.length && !confirm(`${users.join(', ')} use this point. Delete anyway?`)) return;
+    if (tryEdit((d) => { delete d.links[link].points[name]; })) store.select({ type: 'link', name: link });
+  }, { class: 'danger' })), users.length ? el('div', { class: 'note', text: `Used by: ${users.join(', ')}` }) : null));
+  return out;
+}
+
+// =====================================================================================
+// LINK
+// =====================================================================================
+function linkPanel({ name }) {
+  const doc = store.doc, d = doc.links[name], L = store.resolved.links[name];
+  const setL = (fn) => tryEdit((dd) => fn(dd.links[name]));
+  const out = [el('div', { class: 'ins-title' }, el('span', { class: 'swatch', style: `background:${linkColor(doc, name)}` }), name, el('span', { class: 'kind', text: 'link' }))];
+  out.push(row('Name', textField(name, (n) => {
+    n = n.trim();
+    if (!checkName(n, topNames(doc), 'Link')) return;
+    if (tryEdit((dd) => renameLink(dd, name, n))) store.select({ type: 'link', name: n });
+  }, 'name')));
+  out.push(row('Source', textField(d.source ?? '', (v) => setL((l) => { if (v.trim()) l.source = v; else delete l.source; }), 'src', 'drawing name / notes')));
+  out.push(el('div', { class: 'note', text: `${Object.keys(d.shapes || {}).length} shapes, ${Object.keys(d.points || {}).length} points. New prims from the toolbar go into the selected link.` }));
+
+  // joint to parent
+  const parentJoint = Object.entries(doc.joints || {}).find(([, j]) => j?.child === name);
+  const js = section('Joint to parent');
+  out.push(js);
+  if (parentJoint) {
+    const [jn, j] = parentJoint;
+    js.append(line(btn(`${jn}: ${j.type} from ${j.parent}`, () => store.select({ type: 'joint', name: jn }))));
+  } else js.append(el('div', { class: 'note', style: 'color:var(--err)', text: 'No joint -- the loader needs every link connected to world.' }));
+  const attach = { parent: 'world', type: 'revolute' };
+  const others = ['world', ...Object.keys(doc.links).filter((n) => n !== name)];
+  attach.parent = others.find((o) => o !== 'world') || 'world';
+  js.append(row('Attach to', line(
+    selectField(others, attach.parent, (v) => { attach.parent = v; }, 'att.p'),
+    selectField(JOINT_TYPES, attach.type, (v) => { attach.type = v; }, 'att.t'),
+    btn('Attach', () => attachLink(name, attach.parent, attach.type)),
+  ), el('div', { class: 'note', text: 'Replaces the current parent joint.' })));
+
+  // spawn for free links
+  if (parentJoint?.[1].type === 'free') {
+    const sp = doc.scene?.spawn?.[name] || {};
+    const setSp = (k, v) => tryEdit((dd) => {
+      dd.scene ||= {};
+      dd.scene.spawn ||= {};
+      const e = { ...(dd.scene.spawn[name] || {}) };
+      if (v === undefined) delete e[k]; else e[k] = v;
+      dd.scene.spawn[name] = e;
+    });
+    out.push(section('Spawn (world)',
+      row('At', vecField(sp.at || [0, 0, 0], (v) => setSp('at', v), 'sp.at')),
+      optionalVec('Rotate', sp.rotate, (v) => setSp('rotate', v), 'sp.rot'),
+      el('div', { class: 'note', text: 'Free link: drag it with the gizmo (W / E) to move its spawn pose.' })));
+  }
+
+  // check.bbox
+  const chk = section(['Check (bbox)', L.check.want ? el('span', { class: `badge ${L.check.ok ? 'ok' : 'err'}`, text: L.check.ok ? 'matches' : 'MISMATCH' }) : null]);
+  out.push(chk);
+  if (L.check.env) chk.append(el('div', { class: 'readout' }, `shapes span ${fmtVec(L.check.env[0])}`, el('br'), `         .. ${fmtVec(L.check.env[1])}`));
+  if (!d.check) {
+    chk.append(el('div', { class: 'note', text: 'Type the drawing\'s overall size here and the loader proves no offset was fat-fingered.' }),
+      line(btn('+ add check from current envelope', () => L.check.env && setL((l) => { l.check = { bbox: { from: L.check.env[0].map(formatLen), to: L.check.env[1].map(formatLen) } }; }))));
+  } else {
+    const bb = d.check.bbox || {};
+    chk.append(
+      row('From', vecField(bb.from, (v) => setL((l) => { l.check.bbox.from = v; }), 'chk.from', { ref: L.ref })),
+      row('To', vecField(bb.to, (v) => setL((l) => { l.check.bbox.to = v; }), 'chk.to', { ref: L.ref })),
+      row('Ignore', el('div', { class: 'checks' }, ...Object.keys(d.shapes || {}).map((sn) => checkField((d.check.ignore || []).includes(sn), (on) => setL((l) => {
+        const ig = new Set(l.check.ignore || []);
+        if (on) ig.add(sn); else ig.delete(sn);
+        if (ig.size) l.check.ignore = [...ig]; else delete l.check.ignore;
+      }), sn, `ig.${sn}`)))),
+      row('Tolerance', exprField(d.check.tol, (v) => setL((l) => { if (v === undefined) delete l.check.tol; else l.check.tol = v; }), 'chk.tol', { allowEmpty: true, placeholder: '1e-6 (default)' })),
+      line(btn('Set to current envelope', () => L.check.env && setL((l) => { l.check.bbox = { from: L.check.env[0].map(formatLen), to: L.check.env[1].map(formatLen) }; })),
+        btn('Remove check', () => setL((l) => { delete l.check; }), { class: 'danger' })),
+    );
+  }
+
+  out.push(section('Actions', el('div', { class: 'actions' },
+    btn('Frame (F)', () => hooks.frameSelection()),
+    btn('Delete link', () => {
+      if (!confirm(`Delete link "${name}", its shapes, and joints / bands that use it?`)) return;
+      if (tryEdit((dd) => deleteLink(dd, name))) store.select(null);
+    }, { class: 'danger' }))));
+  return out;
+}
+
+// =====================================================================================
+// JOINT
+// =====================================================================================
+function anchorField(link, value, onCommit, key) {
+  if (link === 'world' || !store.doc.links[link]) {
+    return vecField(value ?? [0, 0, 0], onCommit, key);
+  }
+  const pts = Object.keys(store.doc.links[link].points || {});
+  const mode = value === undefined ? '' : typeof value === 'string' ? value : '#inline';
+  const s = selectField([['', '(link origin)'], ...pts.map((p) => [p, `● ${p}`]), ['#inline', 'x, y, z…']], mode, (v) => {
+    if (v === '') onCommit(undefined);
+    else if (v === '#inline') onCommit([0, 0, 0]);
+    else onCommit(v);
+  }, key);
+  if (mode === '#inline') return el('div', {}, s, vecField(value, onCommit, `${key}.v`, { ref: store.resolved.links[link].ref }));
+  return s;
+}
+
+function jointPanel({ name }) {
+  const doc = store.doc, j = doc.joints[name], rj = store.resolved.joints[name] || {};
+  const set = (k, v) => tryEdit((d) => { if (v === undefined) delete d.joints[name][k]; else d.joints[name][k] = v; });
+  const links = Object.keys(doc.links);
+  const out = [el('div', { class: 'ins-title' }, '◆ ', name, el('span', { class: 'kind', text: `${j.type} joint` }))];
+  out.push(row('Name', textField(name, (n) => {
+    n = n.trim();
+    if (!checkName(n, topNames(doc), 'Joint')) return;
+    if (tryEdit((d) => renameKey(d.joints, name, n))) store.select({ type: 'joint', name: n });
+  }, 'name')));
+  out.push(row('Type', selectField(JOINT_TYPES, j.type, (t) => {
+    if (t === 'free' || j.type === 'free') return attachLink(j.child, j.parent, t);
+    set('type', t);
+  }, 'type')));
+  out.push(row('Parent', selectField(['world', ...links.filter((l) => l !== j.child)], j.parent, (v) => set('parent', v), 'parent')));
+  out.push(row('Child', selectField(links, j.child, (v) => set('child', v), 'child')));
+  if (rj.error) out.push(el('div', { class: 'note', style: 'color:var(--err)', text: `⚠ ${rj.error}` }));
+
+  if (j.type !== 'free') {
+    const a = section('Anchors');
+    out.push(a);
+    a.append(
+      row('On parent', anchorField(j.parent, j.anchor_parent, (v) => set('anchor_parent', v), 'ap')),
+      row('On child', anchorField(j.child, j.anchor_child, (v) => set('anchor_child', v), 'ac')),
+      el('div', { class: 'note', text: 'At joint value 0 the two anchors coincide. Add points to a link with P.' }),
+    );
+    if (['revolute', 'prismatic', 'd6'].includes(j.type) || j.axis !== undefined) {
+      a.append(row('Axis', axisField(j.axis ?? 'y', (v) => set('axis', v), 'axis'), el('div', { class: 'note', text: 'In the parent link\'s frame.' })));
+    }
+    a.append(optionalVec('Child rotate', j.child_rotate, (v) => set('child_rotate', v), 'crot', 'Child frame orientation at joint value 0. Omit if the part is drawn the way it mounts.'));
+    if (j.type === 'revolute' || j.type === 'prismatic') {
+      const unitLbl = j.type === 'revolute' ? 'deg' : doc.units?.length;
+      a.append(row(`Start (${unitLbl})`, exprField(j.start, (v) => set('start', v), 'start', { allowEmpty: true, placeholder: '0' })));
+      // preview slider (view only)
+      let lo, hi;
+      try { lo = evalExpr(j.limit_lower); hi = evalExpr(j.limit_upper); } catch { lo = undefined; }
+      if (lo === undefined || !(hi > lo)) {
+        const span = j.type === 'revolute' ? 180 : unitInfo(doc).inch * 12;
+        lo = -span; hi = span;
+      }
+      let cur = store.preview[name];
+      if (cur === undefined) { try { cur = evalExpr(j.start ?? 0); } catch { cur = 0; } }
+      const readout = el('span', { class: 'readout', text: (+cur).toFixed(2) });
+      const range = el('input', { type: 'range', min: lo, max: hi, step: (hi - lo) / 400, value: cur, 'data-key': 'preview' });
+      range.addEventListener('input', () => { readout.textContent = (+range.value).toFixed(2); store.setPreview(name, +range.value); });
+      out.push(section(['Preview (not saved)', btn('reset', () => store.setPreview(name, null))],
+        el('div', { class: 'slider' }, range, readout),
+        line(btn('Use as start', () => set('start', formatLen(+range.value))))));
+    }
+  }
+
+  const extra = Object.fromEntries(Object.entries(j).filter(([k]) => !JOINT_CORE.includes(k)));
+  if (j.type !== 'free') {
+    out.push(section('Newton arguments', kvField(extra, (o) => tryEdit((d) => {
+      const jj = d.joints[name];
+      for (const k of Object.keys(jj)) if (!JOINT_CORE.includes(k)) delete jj[k];
+      Object.assign(jj, o);
+    }), 'args', JOINT_ARG_KEYS),
+    el('div', { class: 'note', text: 'Passed to add_joint_*: limits in deg (revolute) or length (prismatic). Write 10000.0, not 1.0e4.' })));
+  }
+  out.push(section('Actions', el('div', { class: 'actions' },
+    btn(`Select ${j.child}`, () => store.select({ type: 'link', name: j.child })),
+    btn('Delete joint', () => { if (tryEdit((d) => { delete d.joints[name]; })) store.select(null); }, { class: 'danger' }))));
+  return out;
+}
+
+// =====================================================================================
+// BAND
+// =====================================================================================
+function bandPanel({ name }) {
+  const doc = store.doc, b = doc.bands[name], rb = store.resolved.bands[name] || {};
+  const set = (fn) => tryEdit((d) => fn(d.bands[name]));
+  const links = ['world', ...Object.keys(doc.links)];
+  const end = (k) => {
+    const e = b[k] || {};
+    const pts = Object.keys(doc.links[e.link]?.points || {});
+    return row(`End ${k}`, line(
+      selectField(links, e.link, (v) => set((bb) => { bb[k] = { link: v, point: Object.keys(doc.links[v]?.points || {})[0] ?? [0, 0, 0] }; }), `${k}.l`),
+      typeof e.point === 'string' || e.point === undefined
+        ? selectField(pts, e.point, (v) => set((bb) => { bb[k].point = v; }), `${k}.p`)
+        : el('span', { class: 'note', text: JSON.stringify(e.point) }),
+    ));
+  };
+  const out = [el('div', { class: 'ins-title' }, '〰 ', name, el('span', { class: 'kind', text: 'band' }))];
+  out.push(row('Name', textField(name, (n) => {
+    n = n.trim();
+    if (!checkName(n, topNames(doc), 'Band')) return;
+    if (tryEdit((d) => renameKey(d.bands, name, n))) store.select({ type: 'band', name: n });
+  }, 'name')));
+  out.push(end('a'), end('b'));
+  const L = doc.units?.length, F = doc.units?.force || '(set units.force)';
+  for (const [k, label] of [['rest_length', `Rest (${L})`], ['stiffness', `Stiffness (${F}/${L})`], ['damping', 'Damping']]) {
+    out.push(row(label, exprField(b[k], (v) => set((bb) => { if (v === undefined) delete bb[k]; else bb[k] = v; }), k, { allowEmpty: k === 'damping', placeholder: k === 'damping' ? 'optional' : '' })));
+  }
+  if (rb.error) out.push(el('div', { class: 'note', style: 'color:var(--err)', text: rb.error }));
+  else {
+    out.push(section('Current', el('div', { class: 'readout' }, `length ${showLen(rb.length)}  rest ${showLen(rb.rest)}  → ${rb.length > rb.rest ? 'stretched (pulling)' : 'slack'}`),
+      line(btn('Rest = current length', () => set((bb) => { bb.rest_length = formatLen(Math.round(rb.length / ui.snap) * ui.snap); })))));
+  }
+  out.push(section('Actions', el('div', { class: 'actions' }, btn('Delete band', () => { if (tryEdit((d) => { delete d.bands[name]; })) store.select(null); }, { class: 'danger' }))));
+  return out;
+}
+
+// =====================================================================================
+// SCENE + SETTINGS
+// =====================================================================================
+function scenePanel() {
+  const doc = store.doc;
+  const out = [el('div', { class: 'ins-title' }, '🌐 Scene')];
+  out.push(row('Ground', checkField(doc.scene?.ground_plane !== false, (on) => tryEdit((d) => { d.scene ||= {}; d.scene.ground_plane = on; }), 'ground plane', 'gp')));
+  const free = Object.values(doc.joints || {}).filter((j) => j?.type === 'free').map((j) => j.child);
+  out.push(section('Spawn poses (free links)', ...free.map((l) => row(l, line(btn('edit', () => store.select({ type: 'link', name: l }))),
+    el('div', { class: 'readout', text: `at ${JSON.stringify(doc.scene?.spawn?.[l]?.at ?? [0, 0, 0])}` })))));
+  return out;
+}
+
+function settingsPanel() {
+  const doc = store.doc;
+  const setU = (k, v) => tryEdit((d) => { d.units ||= {}; if (v) d.units[k] = v; else delete d.units[k]; });
+  const out = [el('div', { class: 'ins-title' }, '⚙ Assembly settings')];
+  out.push(section('Units',
+    row('Length', selectField(LENGTH_UNITS, doc.units?.length, (v) => setU('length', v), 'u.len')),
+    row('Angle', el('span', { class: 'readout', text: 'deg (the only option)' })),
+    row('Force', selectField([['', '(none)'], ...FORCE_UNITS], doc.units?.force ?? '', (v) => setU('force', v), 'u.f')),
+    el('div', { class: 'note', text: 'Changing length units relabels the numbers -- it does not convert them.' })));
+  out.push(section('Default shape cfg', kvField(doc.defaults?.cfg, (o) => tryEdit((d) => { d.defaults ||= {}; d.defaults.cfg = o; }), 'dcfg', SHAPE_CFG_KEYS)));
+  const ms = section(['Materials', btn('+ material', () => tryEdit((d) => { d.materials ||= {}; d.materials[uniqueName('material', Object.keys(d.materials))] = { mu: 0.5 }; }))]);
+  out.push(ms);
+  for (const [m, cfg] of Object.entries(doc.materials || {})) {
+    ms.append(row(m, textField(m, (n) => {
+      n = n.trim();
+      if (!checkName(n, Object.keys(doc.materials), 'Material')) return;
+      tryEdit((d) => {
+        renameKey(d.materials, m, n);
+        for (const L of Object.values(d.links || {})) for (const s of Object.values(L.shapes || {})) if (s?.material === m) s.material = n;
+      });
+    }, `mat.${m}.n`), kvField(cfg, (o) => tryEdit((d) => { d.materials[m] = o; }), `mat.${m}`, SHAPE_CFG_KEYS),
+    line(btn('delete', () => tryEdit((d) => { delete d.materials[m]; }), { class: 'danger' }))));
+  }
+  return out;
+}
+
+function emptyPanel() {
+  const n = Object.keys(store.doc.links || {}).length;
+  return [el('div', { class: 'empty' },
+    el('div', { text: `${n} link${n === 1 ? '' : 's'}. Click a shape, or pick something in the tree.` }),
+    el('div', { class: 'keys' },
+      el('kbd', { text: 'W / E / R' }), 'move / rotate / size gizmo',
+      el('kbd', { text: 'A' }), 'align a face to another shape (refs)',
+      el('kbd', { text: 'P' }), 'add a point (click a surface)',
+      el('kbd', { text: 'B' }), 'add a band (click two points)',
+      el('kbd', { text: 'F' }), 'frame selection (or everything)',
+      el('kbd', { text: 'Ctrl+D' }), 'duplicate shape',
+      el('kbd', { text: 'Del' }), 'delete',
+      el('kbd', { text: 'Ctrl+Z / Y' }), 'undo / redo',
+      el('kbd', { text: 'Ctrl+S' }), 'save',
+      el('kbd', { text: 'Esc' }), 'cancel tool / deselect',
+      el('kbd', { text: 'Mouse' }), 'left orbit · right / middle pan · wheel zoom',
+    ))];
+}
+
+// =====================================================================================
+export function setupInspector(container) {
+  let queued = false;
+  const render = () => {
+    queued = false;
+    const sel = store.selection;
+    rerender(container, () => {
+      try {
+        switch (sel?.type) {
+          case 'shape': return shapePanel(sel);
+          case 'point': return pointPanel(sel);
+          case 'link': return linkPanel(sel);
+          case 'joint': return jointPanel(sel);
+          case 'band': return bandPanel(sel);
+          case 'scene': return scenePanel();
+          case 'settings': return settingsPanel();
+          default: return emptyPanel();
+        }
+      } catch (e) {
+        console.error(e);
+        return [el('div', { class: 'note', style: 'color:var(--err)', text: `inspector error: ${e.message}` })];
+      }
+    });
+  };
+  // Deferred: a field committing on blur must not destroy the field being clicked next.
+  const schedule = (why) => {
+    if (why === 'preview') return; // slider drags don't rebuild the panel under the mouse
+    if (!queued) { queued = true; requestAnimationFrame(render); }
+  };
+  store.subscribe(schedule);
+  render();
+}

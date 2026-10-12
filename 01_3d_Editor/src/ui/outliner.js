@@ -1,0 +1,90 @@
+// Left-hand tree: settings, scene, links (shapes + points), joints, bands.
+// Drag a shape onto another link to move it there.
+
+import { store } from '../model/doc.js';
+import { kindOf } from '../model/resolve.js';
+import { el, btn, rerender } from './widgets.js';
+import { linkColor, keyOf } from '../view/meshes.js';
+import { addLink, moveShapeToLink, newJointDialog, hooks } from './actions.js';
+
+const ICON = { box: '▣', sphere: '●', cylinder: '▮', capsule: '⬭', ellipsoid: '⬮', mesh: '△', mirror: '⇋' };
+
+export function setupOutliner(container) {
+  const collapsed = new Set();
+
+  function item(label, sel, { ico = '', level = 0, tag = '', bad = false, swatch = null, drag = null, drop = null } = {}) {
+    const it = el('div', {
+      class: `item l${level} ${keyOf(store.selection) === keyOf(sel) ? 'sel' : ''}`,
+      onclick: () => store.select(sel),
+      ondblclick: () => hooks.frameSelection(),
+      draggable: drag ? 'true' : undefined,
+      title: label,
+    },
+    swatch ? el('span', { class: 'swatch', style: `background:${swatch}` }) : el('span', { class: 'ico', text: ico }),
+    el('span', { text: label }),
+    bad ? el('span', { class: 'bad', text: '!' }) : null,
+    tag ? el('span', { class: 'tag', text: tag }) : null);
+    if (drag) it.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/x-shape', JSON.stringify(drag)); });
+    if (drop) {
+      it.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/x-shape')) { e.preventDefault(); it.classList.add('drop'); } });
+      it.addEventListener('dragleave', () => it.classList.remove('drop'));
+      it.addEventListener('drop', (e) => {
+        e.preventDefault();
+        it.classList.remove('drop');
+        drop(JSON.parse(e.dataTransfer.getData('text/x-shape')));
+      });
+    }
+    return it;
+  }
+
+  function build() {
+    const { doc, problems } = store;
+    const badKeys = new Set(problems.filter((p) => p.level === 'error' && p.sel).map((p) => keyOf(p.sel)));
+    const out = [
+      item('Assembly settings', { type: 'settings' }, { ico: '⚙', bad: badKeys.has(keyOf({ type: 'settings' })), tag: doc.units?.length }),
+      item('Scene', { type: 'scene' }, { ico: '🌐', bad: badKeys.has(keyOf({ type: 'scene' })) }),
+      el('div', { class: 'tree-head' }, 'Links', btn('+ link', addLink, { title: 'New link (with a free joint)' })),
+    ];
+    for (const [ln, L] of Object.entries(doc.links || {})) {
+      const j = Object.values(doc.joints || {}).find((jj) => jj?.child === ln);
+      const open = !collapsed.has(ln);
+      const head = item(ln, { type: 'link', name: ln }, {
+        swatch: linkColor(doc, ln), tag: j ? `${j.type}${j.type === 'free' ? '' : ' ← ' + j.parent}` : 'no joint',
+        bad: badKeys.has(keyOf({ type: 'link', name: ln })),
+        drop: (d) => moveShapeToLink(d.link, d.name, ln),
+      });
+      const tw = el('span', { class: 'ico', text: open ? '▾' : '▸', style: 'cursor:pointer', onclick: (e) => { e.stopPropagation(); if (open) collapsed.add(ln); else collapsed.delete(ln); render(); } });
+      head.prepend(tw);
+      out.push(head);
+      if (!open) continue;
+      for (const [sn, sd] of Object.entries(L.shapes || {})) {
+        const sel = { type: 'shape', link: ln, name: sn };
+        const visual = sd?.cfg?.has_shape_collision === false;
+        out.push(item(sn, sel, { ico: ICON[kindOf(sd)] || '?', level: 1, bad: badKeys.has(keyOf(sel)), tag: visual ? 'visual' : '', drag: { link: ln, name: sn } }));
+      }
+      for (const pn of Object.keys(L.points || {})) {
+        const sel = { type: 'point', link: ln, name: pn };
+        out.push(item(pn, sel, { ico: '·', level: 1, bad: badKeys.has(keyOf(sel)), tag: 'point' }));
+      }
+    }
+    out.push(el('div', { class: 'tree-head' }, 'Joints', btn('+ joint', () => newJointDialog(), { title: 'Connect two links' })));
+    for (const [jn, j] of Object.entries(doc.joints || {})) {
+      const sel = { type: 'joint', name: jn };
+      out.push(item(jn, sel, { ico: '◆', bad: badKeys.has(keyOf(sel)), tag: `${j?.type} ${j?.parent}→${j?.child}` }));
+    }
+    out.push(el('div', { class: 'tree-head' }, 'Bands', btn('+ band', () => hooks.startTool('band1'), { title: 'Click two points' })));
+    for (const bn of Object.keys(doc.bands || {})) {
+      const sel = { type: 'band', name: bn };
+      out.push(item(bn, sel, { ico: '〰', bad: badKeys.has(keyOf(sel)) }));
+    }
+    return out;
+  }
+
+  let queued = false;
+  const render = () => { queued = false; rerender(container, build); };
+  store.subscribe((why) => {
+    if (why === 'preview') return;
+    if (!queued) { queued = true; requestAnimationFrame(render); }
+  });
+  render();
+}

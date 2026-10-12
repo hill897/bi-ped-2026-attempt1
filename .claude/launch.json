@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "prim-editor",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["vite", "01_3d_Editor"],
+      "port": 5173,
+      "url": "http://127.0.0.1:5173"
+    }
+  ]
+}
