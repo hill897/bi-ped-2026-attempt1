@@ -7,11 +7,13 @@ import { toWorld } from '../model/resolve.js';
 import { unitInfo } from '../model/ops.js';
 import { drawSketches, drawHover } from './sketchview.js';
 
-export const LINK_COLORS = ['#6f9be0', '#e0a046', '#5cba8e', '#c47ad4', '#e07272', '#55bccd', '#c2b452', '#9a8ae6'];
+// tropical: lagoon, mango, aquamarine, coral, pineapple, orchid, ocean, hibiscus
+export const LINK_COLORS = ['#39bcc4', '#ffa24c', '#58d6b4', '#ff7b6b', '#f5c95e', '#b98ee6', '#5c9dff', '#ef87ab'];
 export const linkColor = (doc, link) => LINK_COLORS[Math.max(0, Object.keys(doc.links || {}).indexOf(link)) % LINK_COLORS.length];
 export const keyOf = (sel) => (sel ? `${sel.type}:${sel.link ?? ''}:${sel.sketch ?? ''}:${sel.name ?? ''}` : '');
 
-const ACCENT = new THREE.Color('#f0a53a');
+const ACCENT = new THREE.Color('#ffa24c');
+const GLOW = new THREE.Color('#fff1d6'); // selection glow: reads on every link color, mango ones included
 
 /** Pose {p, R} (or c, R) -> Matrix4 */
 export function poseMatrix(p, R) {
@@ -96,10 +98,10 @@ export function buildContent(view, store, ui, hooks = {}) {
       const visualOnly = s.cfg?.has_shape_collision === false;
       const opacity = ui.xray ? 0.3 : visualOnly ? 0.45 : 1;
       const mat = new THREE.MeshStandardMaterial({
-        color, roughness: 0.65, metalness: 0.05,
+        color, roughness: 0.5, metalness: 0,
         transparent: opacity < 1, opacity, depthWrite: opacity === 1,
-        emissive: selected ? ACCENT : linkSelected ? color : new THREE.Color(0),
-        emissiveIntensity: selected ? 0.35 : linkSelected ? 0.25 : 0,
+        emissive: selected ? GLOW : linkSelected ? color : new THREE.Color(0),
+        emissiveIntensity: selected ? 0.32 : linkSelected ? 0.22 : 0,
         polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
       });
       const mesh = new THREE.Mesh(geo, mat);
@@ -109,7 +111,7 @@ export function buildContent(view, store, ui, hooks = {}) {
       group.add(mesh);
       const edges = new THREE.LineSegments(
         new THREE.EdgesGeometry(geo, 30),
-        new THREE.LineBasicMaterial({ color: selected ? ACCENT : color.clone().multiplyScalar(0.45), transparent: true, opacity: ui.xray ? 0.6 : 1 }),
+        new THREE.LineBasicMaterial({ color: selected ? ACCENT : color.clone().multiplyScalar(0.5), transparent: true, opacity: ui.xray ? 0.5 : 0.55 }),
       );
       mesh.add(edges);
       pickables.push(mesh);
@@ -126,7 +128,7 @@ export function buildContent(view, store, ui, hooks = {}) {
       if (L.check.env) {
         const [lo, hi] = L.check.env;
         const box = new THREE.Box3(new THREE.Vector3(...lo), new THREE.Vector3(...hi));
-        group.add(new THREE.Box3Helper(box, L.check.ok === false ? '#e5605a' : '#77808c'));
+        group.add(new THREE.Box3Helper(box, L.check.ok === false ? '#ff6f61' : '#5f9a98'));
       }
       if (ui.labels) label(ln, 'joint', pose.p, labels);
     }
@@ -138,7 +140,7 @@ export function buildContent(view, store, ui, hooks = {}) {
       const selected = key === selKey;
       const m = new THREE.Mesh(
         new THREE.SphereGeometry(inch * (selected ? 0.22 : 0.16), 16, 10),
-        new THREE.MeshBasicMaterial({ color: selected ? ACCENT : '#fff3b0', depthTest: false, transparent: true }),
+        new THREE.MeshBasicMaterial({ color: selected ? ACCENT : '#fff0b8', depthTest: false, transparent: true }),
       );
       m.renderOrder = 10;
       m.position.set(...p.p);
@@ -159,7 +161,7 @@ export function buildContent(view, store, ui, hooks = {}) {
     const selected = key === selKey;
     const m = new THREE.Mesh(
       new THREE.OctahedronGeometry(inch * (selected ? 0.32 : 0.24)),
-      new THREE.MeshBasicMaterial({ color: selected ? ACCENT : '#ff8a3d', depthTest: false, transparent: true, wireframe: !selected }),
+      new THREE.MeshBasicMaterial({ color: selected ? ACCENT : '#ff7b6b', depthTest: false, transparent: true, wireframe: !selected }),
     );
     m.renderOrder = 11;
     m.position.set(...j.anchor);
@@ -171,7 +173,7 @@ export function buildContent(view, store, ui, hooks = {}) {
       const dir = new THREE.Vector3(...j.axis).normalize();
       const len = inch * 2.5;
       const origin = new THREE.Vector3(...j.anchor).addScaledVector(dir, -len / 2);
-      const arrow = new THREE.ArrowHelper(dir, origin, len, selected ? ACCENT : '#ff8a3d', inch * 0.4, inch * 0.25);
+      const arrow = new THREE.ArrowHelper(dir, origin, len, selected ? ACCENT : '#ff7b6b', inch * 0.4, inch * 0.25);
       arrow.traverse((o) => { if (o.material) { o.material.depthTest = false; o.material.transparent = true; } o.renderOrder = 11; });
       content.add(arrow);
     }
@@ -185,7 +187,7 @@ export function buildContent(view, store, ui, hooks = {}) {
     const selected = key === selKey;
     const taut = b.length > b.rest;
     const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...b.a), new THREE.Vector3(...b.b)]);
-    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: selected ? ACCENT : taut ? '#7ee07e' : '#9aa3ad', depthTest: false, transparent: true }));
+    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: selected ? ACCENT : taut ? '#6ff5cf' : '#7fa6a5', depthTest: false, transparent: true }));
     line.renderOrder = 9;
     line.userData.pick = { type: 'band', name: bn };
     content.add(line);

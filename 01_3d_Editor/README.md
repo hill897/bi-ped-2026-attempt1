@@ -59,7 +59,22 @@ To use it:
 **Alt+click** inserts the number instead of the ref. On a sketch point, the **xyz** chip fills a whole
 [x, y, z] field at once, which puts a shape's center right on that point. Hovering a value highlights
 it in the 3-D view. Groups collapse, and the filter box finds things by name (`x_max`, `hole`).
-Refs only work inside one link, so the panel opens the link of the field you're editing.
+Values from other links are inserted with the link name in front, and they're shown already measured
+in the frame of the field you're editing. That's the value the ref will give.
+
+### Cross-link references
+`<link>.<ref>` reaches into another link: `pelvis.hip_plate.z_min`, `pelvis.hips.l_hole.x`.
+- The value is **measured in the frame of the link you're writing in**, with the assembly at its rest
+  pose (joints at `start`, free links at their spawn). So `leg.thigh.center.z =
+  "pelvis.hip_plate.z_min - thigh.length / 2"` hangs the thigh right under the plate, wherever the
+  two links sit. Moving the preview slider doesn't change it.
+- `x_min`, `x_size` and the rest are measured along *your* link's axes. Sizes (`diameter`,
+  `length`) and a sketch's `u` / `v` read the same from any link.
+- A ref's first name is looked up in its own link first, then among the links. A shape named after a
+  *different* link would hide that link, and the Problems panel warns about it.
+- Loops are reported, and the editor undoes an Align that would create one. A loop can also run through
+  joints: a joint anchor can't depend on the link it positions.
+- **Align (A)** works across links too.
 
 ### Sketches (Inventor-style)
 1. Press **K** (or click **Sketch**) and click a flat face: any box face, or a cylinder end. On a link,
@@ -81,14 +96,15 @@ exactly what's in the YAML.
 
 ### Constraints = shape refs
 - **Align (A):** select a shape, press A, click one of its faces, then click a face on another shape
-  in the same link. That face is now flush with the target, written as refs, e.g.
+  (in any link). That face is now flush with the target, written as refs, e.g.
   `from.z = "plate.z_max"`, `to.z = "plate.z_max + 3/4"`. Hold Shift on a click to use the center
   (`_mid`) instead of a face.
 - **🔗 menu** under any number: link that coordinate to `<shape>.<axis>_<face>`. The current value is
   kept as an offset.
 - **Dragging a referenced axis** keeps the ref and changes the offset:
   `"plate.z_max"` becomes `"plate.z_max + 1-1/2"`.
-- Refs only reach shapes in the same link (a schema rule), and cycles are refused.
+- Refs can reach any link. Put the link name in front: `pelvis.hip_plate.z_min`. See "Cross-link
+  references" below. Loops (A needs B needs A) are refused.
 - A few operations can't keep refs and fall back to plain numbers. The editor says so when it happens:
   - rotating a from/to box (it becomes `center + size` + `rotate`)
   - moving a shape to another link

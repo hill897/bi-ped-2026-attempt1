@@ -8,8 +8,8 @@ import { showLen } from '../model/expr.js';
 import { toWorld } from '../model/resolve.js';
 import { unitInfo } from '../model/ops.js';
 
-const ACCENT = '#f0a53a';
-const DIM = '#7fc4ff';
+const ACCENT = '#ffa24c';
+const DIM = '#4fd8e0';
 
 function lineObj(pts, color, { dashed = false, onTop = false, opacity = 1 } = {}) {
   const geo = new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(...p)));
@@ -53,7 +53,7 @@ export function drawSketches({ group, L, ln, doc, store, ui, labels, pose, picka
     if (!active && !selected && ui.hideSketches) continue;
     const lift = inch * 0.004;
     const at = (u, v) => uvToLink(K, u, v).map((x, i) => x + K.N[i] * lift);
-    const color = active ? ACCENT : selected ? '#e8c890' : '#a7b0bb';
+    const color = active ? ACCENT : selected ? '#ffd59a' : '#8fc4c0';
     const onTop = active;
 
     // face outline (or a dashed frame for a plane sketch)
@@ -66,15 +66,15 @@ export function drawSketches({ group, L, ln, doc, store, ui, labels, pose, picka
       outline = lineObj(corners, color, { onTop, opacity: active ? 1 : 0.7 });
       group.add(outline);
       if (active) { // center lines: references too
-        group.add(lineObj([at(0, v0), at(0, v1)], '#8a93a0', { dashed: true, onTop, opacity: 0.6 }));
-        group.add(lineObj([at(u0, 0), at(u1, 0)], '#8a93a0', { dashed: true, onTop, opacity: 0.6 }));
+        group.add(lineObj([at(0, v0), at(0, v1)], '#5f9a98', { dashed: true, onTop, opacity: 0.6 }));
+        group.add(lineObj([at(u0, 0), at(u1, 0)], '#5f9a98', { dashed: true, onTop, opacity: 0.6 }));
       }
     } else {
       const s = inch * 6;
       outline = lineObj([at(-s, -s), at(s, -s), at(s, s), at(-s, s), at(-s, -s)], color, { dashed: true, onTop, opacity: 0.7 });
       group.add(outline);
-      group.add(lineObj([at(0, 0), at(inch, 0)], '#d36a6a', { onTop }));
-      group.add(lineObj([at(0, 0), at(0, inch)], '#6ab36a', { onTop }));
+      group.add(lineObj([at(0, 0), at(inch, 0)], '#ff7b6b', { onTop }));
+      group.add(lineObj([at(0, 0), at(0, inch)], '#6ff5cf', { onTop }));
     }
 
     // grid while editing

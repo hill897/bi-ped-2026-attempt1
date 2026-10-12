@@ -46,38 +46,50 @@ export const FACES = Object.keys(FACE_UV);
 
 // --- one link ----------------------------------------------------------------
 export class LinkResolver {
-  constructor(name, d) {
+  constructor(name, d, asm = null) {
     this.name = name;
     this.d = d || {};
     this.shapes = {};   // name -> resolved shape (or {error})
     this.sketches = {}; // name -> resolved sketch (or {error})
     this.busy = new Set();
     this.partial = {};  // shape name -> size + orientation, while its position is being worked out
+    this.asm = asm;     // the whole assembly, for refs into other links (null = this link only)
     this.ref = this.ref.bind(this);
+    this.points = {};
+    this.check = { env: null };
+  }
+
+  /** Resolve everything in the link, collecting per-item errors (shapes resolve lazily anyway). */
+  resolveAll() {
     for (const n of Object.keys(this.d.shapes || {})) this.shape(n);
     for (const n of Object.keys(this.d.sketches || {})) this.sketchAll(n);
-    this.points = {};
     for (const n of Object.keys(this.d.points || {})) {
       try { this.points[n] = { p: this.point(n) }; } catch (e) { this.points[n] = { error: e.message }; }
     }
     this.check = this.runCheck();
+    return this;
   }
 
   num(v) { return evalExpr(v, this.ref); }
   vec(v) { return evalVec(v, this.ref); }
 
-  /** "plate.x_max", "arm.length", "sk.u_min", "sk.p1.u", "sk.l1.angle" -> number */
+  /** "plate.x_max", "arm.length", "sk.u_min", "sk.p1.u", "sk.l1.angle", "leg.thigh.x_max" -> number */
   ref(text) {
-    const parts = text.split('.');
+    let parts = text.split('.');
     const shapes = this.d.shapes || {}, sketches = this.d.sketches || {};
+    if (!(parts[0] in shapes) && !(parts[0] in sketches) && this.asm?.d.links?.[parts[0]] !== undefined) {
+      if (parts[0] !== this.name) return this.asm.crossRef(this.name, parts[0], parts.slice(1));
+      parts = parts.slice(1); // "<this link>.plate.x_max" is just "plate.x_max"
+    }
     if (parts.length === 2) {
       const [n, leaf] = parts;
       if (n in shapes) return this.shapeRef(n, leaf);
       if (n in sketches) return this.sketchEdgeRef(n, leaf);
-      throw new Error(`no shape or sketch "${n}" in link "${this.name}"`);
+      throw new Error(`no shape, sketch or link "${n}" (from link "${this.name}")`);
     }
+    if (parts.length !== 3) throw new Error(`"${text}" has too many parts`);
     const [k, item, leaf] = parts;
-    if (!(k in sketches)) throw new Error(`no sketch "${k}" in link "${this.name}"`);
+    if (!(k in sketches)) throw new Error(`no sketch or link "${k}" (from link "${this.name}")`);
     const K = sketches[k] || {};
     if (item in (K.points || {})) {
       const p = this.sketchPoint(k, item);
@@ -395,51 +407,127 @@ export class LinkResolver {
 const pose0 = () => ({ p: [0, 0, 0], R: I3() });
 
 /**
+ * Where a joint puts its child link, given the parent link's pose P and the joint value.
+ * Returns {pose, anchor (world), axis (world)}. At value 0 the two anchors coincide.
+ */
+function childPose(j, P, anchor, value, spawn) {
+  if (j.type === 'free') {
+    const sp = spawn[j.child] || {};
+    const pose = { p: evalVec(sp.at || [0, 0, 0]), R: euler(evalVec(sp.rotate || [0, 0, 0])) };
+    return { pose, anchor: pose.p };
+  }
+  const ap = anchor(j.parent, j.anchor_parent), ac = anchor(j.child, j.anchor_child);
+  const Rc = euler(evalVec(j.child_rotate || [0, 0, 0]));
+  if ((j.type === 'revolute' || j.type === 'prismatic') && j.axis === undefined) throw new Error(`${j.type} joint needs an axis`);
+  const a = j.axis !== undefined ? axisVec(j.axis, (v) => evalVec(v)) : [0, 0, 0];
+  const Rj = j.type === 'revolute' ? axisAngle(a, value * Math.PI / 180) : I3();
+  const slide = j.type === 'prismatic' ? scale(a, value) : [0, 0, 0];
+  const RjRc = mulMM(Rj, Rc);
+  return {
+    pose: { p: add(P.p, mulMV(P.R, sub(add(ap, slide), mulMV(RjRc, ac)))), R: mulMM(P.R, RjRc) },
+    anchor: add(P.p, mulMV(P.R, ap)),
+    axis: mulMV(P.R, a),
+  };
+}
+
+/**
+ * All links, resolved lazily so a ref may reach into another link. Cross-link refs are
+ * measured in the asking link's frame with the assembly at its REST pose (joint `start`
+ * values, free links at their spawn) -- so they never move with the preview slider.
+ */
+export class AssemblyResolver {
+  constructor(doc) {
+    this.d = doc;
+    this.links = {};
+    this.rest = { world: pose0() };
+    this.busy = new Set();
+    for (const [n, d] of Object.entries(doc.links || {})) this.links[n] = new LinkResolver(n, d, this);
+    this.anchor = this.anchor.bind(this);
+  }
+
+  anchor(link, p) {
+    if (p === undefined || p === null) return [0, 0, 0];
+    if (link === 'world') return evalVec(p);
+    if (!this.links[link]) throw new Error(`no link "${link}"`);
+    return this.links[link].point(p);
+  }
+
+  /** A link's frame in the world at the rest pose. Unconnected links sit at the origin. */
+  restPose(name) {
+    if (this.rest[name]) return this.rest[name];
+    if (this.busy.has(name)) throw new Error(`circular reference: the position of link "${name}" depends on itself`);
+    this.busy.add(name);
+    try {
+      const jn = Object.keys(this.d.joints || {}).find((k) => this.d.joints[k]?.child === name);
+      const j = jn && this.d.joints[jn];
+      let P = pose0();
+      if (j) {
+        const parent = j.type === 'free' ? pose0() : this.restPose(j.parent);
+        P = childPose(j, parent, this.anchor, evalExpr(j.start ?? 0), this.d.scene?.spawn || {}).pose;
+      }
+      this.rest[name] = P;
+      return P;
+    } finally {
+      this.busy.delete(name);
+    }
+  }
+
+  /** "<to>.<parts...>" asked from link `from`, measured in `from`'s frame. */
+  crossRef(from, to, parts) {
+    const L = this.links[to], where = `${to}.${parts.join('.')}`;
+    const shapes = L.d.shapes || {}, sketches = L.d.sketches || {};
+    const [n, ...rest] = parts;
+    // to's frame -> from's frame
+    const Pf = this.restPose(from), Pt = this.restPose(to), RfT = transpose(Pf.R);
+    const T = { R: mulMM(RfT, Pt.R), p: mulMV(RfT, sub(Pt.p, Pf.p)) };
+    const here = (p) => add(T.p, mulMV(T.R, p));
+    if (n in shapes) {
+      if (rest.length !== 1) throw new Error(`"${where}": a shape ref looks like <link>.<shape>.x_max`);
+      const m = rest[0].match(/^([xyz])_(min|mid|max|size)$/);
+      if (!m) return L.shapeRef(n, rest[0]); // diameter / length read the same from anywhere
+      const s = L.shape(n);
+      if (s.error) throw new Error(`"${to}.${n}" is broken`);
+      const [lo, hi] = bounds({ ...s, c: here(s.c), R: mulMM(T.R, s.R) }), i = 'xyz'.indexOf(m[1]);
+      return { min: lo[i], mid: (lo[i] + hi[i]) / 2, max: hi[i], size: hi[i] - lo[i] }[m[2]];
+    }
+    if (n in sketches) {
+      const [item, leaf] = rest;
+      if (rest.length === 2 && /^[xyz]$/.test(leaf) && item in (sketches[n].points || {})) {
+        return here(L.sketchPoint(n, item).p)['xyz'.indexOf(leaf)];
+      }
+      return L.ref([n, ...rest].join('.')); // u, v, face edges, line length / angle: the sketch's own
+    }
+    throw new Error(`no shape or sketch "${n}" in link "${to}"`);
+  }
+}
+
+/**
  * Resolve everything. `preview` = {jointName: value} overrides `start` for viewing only.
  * Returns {links, poses, joints, bands}, poses = link frame in the world {p, R}.
  */
 export function resolveAssembly(doc, preview = {}) {
-  const links = {};
-  for (const [n, d] of Object.entries(doc.links || {})) links[n] = new LinkResolver(n, d);
+  const asm = new AssemblyResolver(doc);
+  const links = asm.links;
+  for (const L of Object.values(links)) L.resolveAll();
 
   const joints = doc.joints || {};
   const spawn = doc.scene?.spawn || {};
   const poses = { world: pose0() };
   const jr = {}; // joint name -> {anchor (world), axis (world), error}
 
-  const anchor = (link, p) => {
-    if (p === undefined || p === null) return [0, 0, 0];
-    if (link === 'world') return evalVec(p);
-    if (!links[link]) throw new Error(`no link "${link}"`);
-    return links[link].point(p);
-  };
-
   const visit = (jname, depth) => {
     const j = joints[jname] || {};
-    const { parent, child, type } = j;
+    const { parent, child } = j;
     const info = (jr[jname] = {});
     if (!links[child]) { info.error = `child link "${child}" not found`; return; }
     if (child in poses) { info.error = `link "${child}" already has a parent joint`; return; }
     if (depth > 64) { info.error = 'joint graph is too deep (cycle?)'; return; }
     try {
-      if (type === 'free') {
-        const sp = spawn[child] || {};
-        poses[child] = { p: evalVec(sp.at || [0, 0, 0]), R: euler(evalVec(sp.rotate || [0, 0, 0])) };
-        info.anchor = poses[child].p;
-      } else {
-        const P = poses[parent];
-        const ap = anchor(parent, j.anchor_parent), ac = anchor(child, j.anchor_child);
-        const Rc = euler(evalVec(j.child_rotate || [0, 0, 0]));
-        const start = jname in preview ? preview[jname] : evalExpr(j.start ?? 0);
-        const a = j.axis !== undefined ? axisVec(j.axis, (v) => evalVec(v)) : [0, 0, 0];
-        if ((type === 'revolute' || type === 'prismatic') && j.axis === undefined) throw new Error(`${type} joint needs an axis`);
-        const Rj = type === 'revolute' ? axisAngle(a, start * Math.PI / 180) : I3();
-        const slide = type === 'prismatic' ? scale(a, start) : [0, 0, 0];
-        const RjRc = mulMM(Rj, Rc);
-        poses[child] = { p: add(P.p, mulMV(P.R, sub(add(ap, slide), mulMV(RjRc, ac)))), R: mulMM(P.R, RjRc) };
-        info.anchor = add(P.p, mulMV(P.R, ap));
-        info.axis = mulMV(P.R, a);
-      }
+      const value = jname in preview ? preview[jname] : evalExpr(j.start ?? 0);
+      const r = childPose(j, j.type === 'free' ? pose0() : poses[parent], asm.anchor, value, spawn);
+      poses[child] = r.pose;
+      info.anchor = r.anchor;
+      if (r.axis) info.axis = r.axis;
     } catch (e) {
       info.error = e.message;
       poses[child] = { ...poses[parent] || pose0() };
@@ -457,7 +545,7 @@ export function resolveAssembly(doc, preview = {}) {
         if (!e || !e.link) throw new Error('each end needs {link, point}');
         const P = poses[e.link];
         if (!P) throw new Error(`no link "${e.link}"`);
-        return add(P.p, mulMV(P.R, anchor(e.link, e.point)));
+        return add(P.p, mulMV(P.R, asm.anchor(e.link, e.point)));
       };
       const a = end(b.a), bb = end(b.b);
       bands[n] = { a, b: bb, length: norm(sub(bb, a)), rest: evalExpr(b.rest_length ?? 0) };

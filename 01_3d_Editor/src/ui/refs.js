@@ -1,6 +1,8 @@
 // References panel: every value a field can refer to, grouped link > shape / sketch.
 // Click a chip while editing a number field to insert the ref at the cursor
 // (Alt+click inserts the number instead). Hover a chip to see it in the 3-D view.
+// Values from another link get the link name in front ("pelvis.hip_plate.z_min") and are
+// shown measured in the frame of the field's link -- the value the ref will really give.
 
 import { store } from '../model/doc.js';
 import { showLen, formatLen } from '../model/expr.js';
@@ -34,16 +36,15 @@ function insert(chip, alt) {
     return status(`copied ${chip.text} -- click into a number field first to insert it there`);
   }
   const fieldLink = f.dataset.link;
-  if (chip.xyz && !alt && fieldLink === chip.link) {
+  const prefix = fieldLink && fieldLink !== chip.link ? `${chip.link}.` : ''; // cross-link ref
+  if (chip.xyz && !alt && fieldLink) {
     const vec = f.closest('.vec');
-    if (vec?.vecSet) { vec.vecSet(chip.xyz); return status(`set x, y, z to ${chip.text}`, 'ok'); }
+    if (vec?.vecSet) { vec.vecSet(chip.xyz.map((t) => prefix + t)); return status(`set x, y, z to ${prefix}${chip.text}`, 'ok'); }
   }
-  let text = chip.xyz ? `${chip.text}.x` : chip.text;
+  let text = prefix + (chip.xyz ? `${chip.text}.x` : chip.text);
   if (alt || !fieldLink) {
     text = String(formatLen(chip.xyz ? chip.value[0] : chip.value));
     if (!alt) status('this field can\'t use refs (it isn\'t inside a link) -- inserted the number', 'ok');
-  } else if (fieldLink !== chip.link) {
-    return status(`refs only work inside one link -- this field is in "${fieldLink}". Alt+click inserts the number.`, 'err');
   }
   f.focus();
   // a field holding just a number is replaced; otherwise insert at the cursor
@@ -63,10 +64,19 @@ export function setupRefs(container, hooks) {
   const closed = new Set(); // groups the user collapsed (beats the defaults)
   let filter = '';
 
-  const chip = (label, text, value, link, extra = {}) => el('span', {
+  let ctx = {}; // {fieldLink, r} for the build in progress
+  /** What the ref gives when used from the field's link (other links: measured in its frame). */
+  const seen = (text, value, link) => {
+    if (!ctx.fieldLink || ctx.fieldLink === link || !ctx.r.links[ctx.fieldLink]) return value;
+    const L = ctx.r.links[ctx.fieldLink];
+    try {
+      return Array.isArray(value) ? ['x', 'y', 'z'].map((a) => L.ref(`${link}.${text}.${a}`)) : L.ref(`${link}.${text}`);
+    } catch { return NaN; }
+  };
+  const chip = (label, text, value0, link, extra = {}) => { const value = seen(text, value0, link); return el('span', {
     class: 'chip', title: `${text} = ${Array.isArray(value) ? value.map(showLen).join(', ') : showLen(value)}${extra.xyz ? '  (fills x, y, z)' : ''}`,
     'data-ref': text, 'data-link': link, 'data-i': chips.push({ text, value, link, ...extra }) - 1,
-  }, el('span', { class: 'k', text: label }), extra.xyz ? null : el('b', { text: extra.deg ? `${showLen(value)}°` : showLen(value) }));
+  }, el('span', { class: 'k', text: label }), extra.xyz ? null : el('b', { text: Number.isNaN(value) ? '↻' : extra.deg ? `${showLen(value)}°` : showLen(value) })); };
   let chips = [];
 
   function group(key, head, kids, defaultOpen) {
@@ -86,6 +96,7 @@ export function setupRefs(container, hooks) {
     const r = store.resolved, doc = store.doc;
     const f = targetField();
     const fieldLink = f?.dataset.link;
+    ctx = { fieldLink, r };
     const sel = store.selection;
     const activeLink = fieldLink || sel?.link || (sel?.type === 'link' ? sel.name : null) || Object.keys(doc.links || {})[0];
 
@@ -99,7 +110,7 @@ export function setupRefs(container, hooks) {
       })(),
       el('div', { class: 'note' }, f
         ? el('span', {}, 'Inserting into ', el('b', { text: f.dataset.key || 'field' }), fieldLink ? ` (link ${fieldLink})` : ' (numbers only)')
-        : 'Click into a number field, then click a value to insert its ref. Alt+click = the number.'));
+        : 'Click into a number field, then click a value to insert its ref -- any link. Alt+click = the number.'));
 
     const body = [];
     for (const [ln, L] of Object.entries(r.links)) {
@@ -138,7 +149,9 @@ export function setupRefs(container, hooks) {
         groups.push(group(`${ln}/#${kn}`, [el('span', { class: 'ico', text: '✎' }), kn, el('span', { class: 'tag', text: where })], rows.filter(Boolean), true));
       }
       const g = group(ln, [el('span', { class: 'swatch', style: `background:${linkColor(doc, ln)}` }), el('b', { text: ln }),
-        ln === fieldLink ? el('span', { class: 'tag here', text: 'this field' }) : null], groups.filter(Boolean), ln === activeLink);
+        ln === fieldLink ? el('span', { class: 'tag here', text: 'this field' })
+          : fieldLink ? el('span', { class: 'tag', text: `in ${fieldLink}'s frame`, title: `Values from this link, measured in ${fieldLink}'s frame (rest pose). Click inserts "${ln}.<ref>".` }) : null],
+        groups.filter(Boolean), ln === activeLink);
       if (g) body.push(g);
     }
     if (!body.length) body.push(el('div', { class: 'note', text: filter ? 'Nothing matches.' : 'Add shapes to see their references here.' }));

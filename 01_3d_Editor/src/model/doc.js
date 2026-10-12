@@ -3,7 +3,7 @@
 // Every change goes through `store.edit(fn)`; listeners re-render from scratch.
 
 import { resolveAssembly, kindOf } from './resolve.js';
-import { renameRef, renameSketchItem, refsOf, evalExpr } from './expr.js';
+import { renameRef, renamePath, refsOf, evalExpr } from './expr.js';
 
 export const LENGTH_UNITS = ['in', 'mm', 'ft'];          // what the Python loader's TO_M knows
 export const FORCE_UNITS = ['N', 'lbf'];
@@ -179,10 +179,16 @@ function mapLinkExprs(L, f) {
   for (const k of ['shapes', 'sketches', 'points', 'check']) if (L[k]) L[k] = mapStrings(L[k], f);
 }
 
+/** Refs from OTHER links into `link` start with the link name: rename those too. */
+function renameInOtherLinks(doc, link, path, to) {
+  for (const [n, L] of Object.entries(doc.links || {})) if (n !== link) mapLinkExprs(L, (s) => renamePath(s, [link, ...path], to));
+}
+
 export function renameShape(doc, link, from, to) {
   const L = doc.links[link];
   renameKey(L.shapes, from, to);
   mapLinkExprs(L, (s) => renameRef(s, from, to));
+  renameInOtherLinks(doc, link, [from], to);
   for (const s of Object.values(L.shapes)) if (s?.mirror === from) s.mirror = to;
   for (const p of Object.values(L.points || {})) if (p?.center_of === from) p.center_of = to;
   for (const k of Object.values(L.sketches || {})) if (k?.shape === from) k.shape = to;
@@ -193,6 +199,7 @@ export function renameSketch(doc, link, from, to) {
   const L = doc.links[link];
   renameKey(L.sketches, from, to);
   mapLinkExprs(L, (s) => renameRef(s, from, to));
+  renameInOtherLinks(doc, link, [from], to);
   for (const p of Object.values(L.points || {})) {
     if (typeof p?.sketch_point === 'string' && p.sketch_point.split('.')[0] === from) p.sketch_point = `${to}.${p.sketch_point.split('.')[1]}`;
   }
@@ -202,7 +209,8 @@ export function renameSketch(doc, link, from, to) {
 export function renameSketchItemDoc(doc, link, sketch, kind, from, to) {
   const L = doc.links[link], K = L.sketches[sketch];
   renameKey(K[kind], from, to);
-  mapLinkExprs(L, (s) => renameSketchItem(s, sketch, from, to));
+  mapLinkExprs(L, (s) => renamePath(s, [sketch, from], to));
+  renameInOtherLinks(doc, link, [sketch, from], to);
   if (kind === 'points') {
     for (const l of Object.values(K.lines || {})) { if (l?.from === from) l.from = to; if (l?.to === from) l.to = to; }
     for (const p of Object.values(K.points || {})) if (p && !Array.isArray(p) && p.from === from) p.from = to;
@@ -223,6 +231,7 @@ export function renamePoint(doc, link, from, to) {
 
 export function renameLink(doc, from, to) {
   renameKey(doc.links, from, to);
+  for (const L of Object.values(doc.links)) mapLinkExprs(L, (s) => renameRef(s, from, to)); // cross-link refs
   for (const j of Object.values(doc.joints || {})) {
     if (j.parent === from) j.parent = to;
     if (j.child === from) j.child = to;
@@ -278,6 +287,13 @@ export function validate(doc, r) {
 
   const links = doc.links || {}, joints = doc.joints || {}, bands = doc.bands || {};
   for (const n of Object.keys(links)) if (n in joints) err(`"${n}" is both a link and a joint name`, { type: 'link', name: n });
+  // a ref's first name is looked up in its own link first, then among the links: a shape / sketch
+  // named after ANOTHER link hides that link from refs written in this one
+  for (const [ln, L] of Object.entries(links)) {
+    for (const k of [...Object.keys(L?.shapes || {}), ...Object.keys(L?.sketches || {})]) {
+      if (k in links && k !== ln) warn(`"${k}" in link "${ln}" has the same name as link "${k}" -- refs from "${ln}" to that link won't work`, { type: 'link', name: ln });
+    }
+  }
   if (!Object.keys(links).length) warn('no links yet', null);
 
   let hasEllipsoid = false;

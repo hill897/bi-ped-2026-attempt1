@@ -16,7 +16,7 @@ import { setupSketchTools, SKETCH_HINTS } from './sketchtools.js';
 const HINTS = {
   ...SKETCH_HINTS,
   align1: 'Align: click the face of the selected shape to move  (Shift = its center)   Esc cancels',
-  align2: 'Align: click the face to line it up with, on another shape in the same link  (Shift = center)',
+  align2: 'Align: click the face to line it up with, on any other shape  (Shift = center)',
   point: 'Add point: click a shape surface  (Shift = point at that shape\'s center)   Esc cancels',
   band1: 'Add band: click the first point (yellow dot)   Esc cancels',
   band2: 'Add band: click the second point',
@@ -44,9 +44,8 @@ export function setupTools(view, getBuilt) {
     return marker && (!hits[0] || hits[0].object.userData.pick.type === 'shape') ? marker : hits[0];
   }
 
-  /** Which face of a shape a hit landed on, in its link frame: {axis, face}. */
-  function faceOf(hit, shift) {
-    const { link } = hit.object.userData.pick;
+  /** Which face of a shape a hit landed on, as seen in `link`'s frame (default: its own): {axis, face}. */
+  function faceOf(hit, shift, link = hit.object.userData.pick.link) {
     const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
     const nl = mulMV(transpose(store.resolved.poses[link].R), [n.x, n.y, n.z]);
     const i = [0, 1, 2].reduce((b, k) => (Math.abs(nl[k]) > Math.abs(nl[b]) ? k : b), 0);
@@ -89,22 +88,25 @@ export function setupTools(view, getBuilt) {
   function alignSecond(hit, pick, shift) {
     const a = ui.toolData;
     if (pick?.type !== 'shape') return status('click a face of a shape', 'err');
-    if (pick.link !== a.link) return status(`refs only work inside one link -- pick a shape in "${a.link}"`, 'err');
-    if (pick.name === a.name) return status('pick a different shape', 'err');
-    const f = faceOf(hit, shift);
+    if (pick.link === a.link && pick.name === a.name) return status('pick a different shape', 'err');
+    const f = faceOf(hit, shift, a.link); // the target's face, seen in the moving shape's frame
     let face = f.face;
     if (f.axis !== a.axis && !shift) {
       return status(`pick a face square to ${a.axis} (the first face was ${a.axis}_${a.face})`, 'err');
     }
     if (shift) face = 'mid';
     const L = store.resolved.links[a.link];
-    const target = pick.name;
-    if (dependents(store.doc, a.link, a.name).includes(target)) {
+    const target = pick.link === a.link ? pick.name : `${pick.link}.${pick.name}`; // cross-link ref
+    if (pick.link === a.link && dependents(store.doc, a.link, a.name).includes(target)) {
       return status(`"${target}" already depends on "${a.name}" -- that would be circular`, 'err');
     }
-    const ok = tryEdit((doc) => {
-      doc.links[a.link].shapes[a.name] = alignShape(doc.links[a.link].shapes[a.name], L.shapes[a.name], a.axis, a.face, target, L.shapes[target], face, L.ref);
+    const hadErr = !!L.shapes[a.name].error;
+    let ok = tryEdit((doc) => {
+      doc.links[a.link].shapes[a.name] = alignShape(doc.links[a.link].shapes[a.name], L.shapes[a.name], a.axis, a.face, target, null, face, L.ref);
     });
+    // loops through other links only show up once resolved: if the align broke the shape, undo it
+    const err = ok && store.resolved.links[a.link].shapes[a.name].error;
+    if (err && !hadErr) { store.undo(); ok = false; status(`can't align to ${target}: it depends on ${a.name} (that would be a loop)`, 'err'); }
     if (ok) status(`${a.name}.${a.axis}_${a.face} -> ${target}.${a.axis}_${face}`, 'ok');
     ui.set({ tool: 'select', toolData: null });
   }

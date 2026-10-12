@@ -33,7 +33,16 @@
 #                                  <sketch>.<point>.<x|y|z>       link frame
 #                                  <sketch>.<point>.<u|v>         in the sketch
 #                                  <sketch>.<line>.<length|angle>
-#                                  All refs point into the SAME link.
+#                cross-link refs . <link>.<any ref above>, e.g.
+#                                  "pelvis.hip_plate.z_min", "pelvis.top.h1.x"
+#                                  Measured in the frame of the link WRITING
+#                                  the ref, with the assembly at its rest pose
+#                                  (joints at `start`, free links at spawn).
+#                                  Sizes (diameter, length) and a sketch's
+#                                  u / v read the same from any link.
+#                                  A ref's first name is looked up in its own
+#                                  link first, then among the links.
+#                                  Loops (A needs B needs A) are hard errors.
 #              e.g.  ["flat_base.x_max - 3/4", "8-5/8", "flat_base.z_max"]
 #              Prefer a reference over a typed number whenever the drawing
 #              says "flush with", "centered on", or "sitting on". A reference

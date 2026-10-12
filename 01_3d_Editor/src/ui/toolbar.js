@@ -33,12 +33,13 @@ export function setupToolbar(container) {
         tb('Finish', () => hooks.exitSketch(), { key: 'Esc' }))
       : null;
     return [
+      el('div', { class: 'brand', title: 'Prim Assembly Editor' }, el('i', { class: 'gem' }), el('span', { text: 'Prim Editor' })),
       sketchGroup,
       el('div', { class: 'group' },
         tb('New', newFile), tb('Open…', openDialog, { title: 'Open a YAML from 00_Build_Files' }),
         tb('Import…', importFile, { title: 'Read a YAML from anywhere (e.g. another project); Save writes it into 00_Build_Files' }),
         tb('Save', save, { key: 'Ctrl+S' }), tb('Save as…', saveAs),
-        el('span', { class: 'file' }, el('b', { text: store.fileName || '(unsaved)' }), store.dirty ? ' •' : '')),
+        el('span', { class: 'file' }, el('b', { text: store.fileName || '(unsaved)' }), store.dirty ? el('span', { class: 'dirty', text: ' ●', title: 'unsaved changes' }) : '')),
       el('div', { class: 'group' },
         tb('+ Link', addLink),
         ...['box', 'sphere', 'cylinder', 'capsule', 'ellipsoid'].map((k) => tb(k[0].toUpperCase() + k.slice(1), () => addShape(k), { title: `Add a ${k} to the selected link` }))),

@@ -4,11 +4,52 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1); // Newton's world is Z-up
 
+// Sky colors (tropical dusk): darker looking down, lighter looking up,
+// a faint coral glow along the horizon. Kept dim for comfortable long sessions.
+export const SKY = { top: '#3b8590', horizon: '#18424b', bottom: '#071216', glow: '#ff7b5c' };
+
+/** A dome that always surrounds the camera; its color depends only on view direction. */
+function makeSky() {
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, depthTest: false, toneMapped: false,
+    uniforms: {
+      top: { value: new THREE.Color(SKY.top) },
+      horizon: { value: new THREE.Color(SKY.horizon) },
+      bottom: { value: new THREE.Color(SKY.bottom) },
+      glow: { value: new THREE.Color(SKY.glow) },
+    },
+    vertexShader: `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);            // the dome is never rotated: this is the world direction
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      uniform vec3 top, horizon, bottom, glow;
+      varying vec3 vDir;
+      void main() {
+        float h = normalize(vDir).z;             // Z is up: +1 straight up, -1 straight down
+        vec3 c = h > 0.0 ? mix(horizon, top, pow(h, 0.7)) : mix(horizon, bottom, pow(-h, 0.4));
+        c += glow * exp(-abs(h) * 16.0) * 0.22; // thin warm band at the horizon
+        gl_FragColor = vec4(c, 1.0);
+        #include <colorspace_fragment>
+      }`,
+  });
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), mat);
+  sky.frustumCulled = false;
+  sky.renderOrder = -1000; // drawn first, behind everything
+  return sky;
+}
+
 export function createViewport(container) {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setClearColor(SKY.bottom);
+  renderer.toneMapping = THREE.NeutralToneMapping; // keeps the link colors' hue
+  renderer.toneMappingExposure = 0.9;
   renderer.setPixelRatio(window.devicePixelRatio);
   container.appendChild(renderer.domElement);
 
@@ -17,16 +58,20 @@ export function createViewport(container) {
   container.appendChild(labelRenderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color('#2a2e35');
+  // soft studio reflections so the prims look friendly rather than flat
+  scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environmentIntensity = 0.3;
 
   const camera = new THREE.PerspectiveCamera(40, 1, 0.05, 5000);
   camera.position.set(30, -40, 28);
+  const sky = makeSky();
+  scene.add(sky);
 
-  scene.add(new THREE.HemisphereLight('#dfe8f5', '#3a3530', 1.6));
-  const sun = new THREE.DirectionalLight('#ffffff', 1.8);
+  scene.add(new THREE.HemisphereLight('#dcfff6', '#2a2f3a', 0.75));
+  const sun = new THREE.DirectionalLight('#fff1de', 1.6);
   sun.position.set(0.5, -0.8, 1.2);
   scene.add(sun);
-  const fill = new THREE.DirectionalLight('#ffffff', 0.5);
+  const fill = new THREE.DirectionalLight('#c8f4ff', 0.45);
   fill.position.set(-1, 0.6, -0.4);
   scene.add(fill);
 
@@ -45,7 +90,7 @@ export function createViewport(container) {
 
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(1, 1),
-    new THREE.MeshBasicMaterial({ color: '#3b4048', transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide }),
+    new THREE.MeshBasicMaterial({ color: '#2f6f78', transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide }),
   );
   ground.renderOrder = -1;
   scene.add(ground);
@@ -53,12 +98,12 @@ export function createViewport(container) {
   function setUnits(info) {
     gridRoot.clear();
     const ext = info.extent;
-    const minor = new THREE.GridHelper(ext, Math.round(ext / info.grid), '#3a4049', '#3a4049');
-    const major = new THREE.GridHelper(ext, Math.round(ext / info.major), '#55606e', '#55606e');
+    const minor = new THREE.GridHelper(ext, Math.round(ext / info.grid), '#2c5862', '#2c5862');
+    const major = new THREE.GridHelper(ext, Math.round(ext / info.major), '#3f8590', '#3f8590');
     for (const g of [minor, major]) {
       g.rotation.x = Math.PI / 2;
       g.material.transparent = true;
-      g.material.opacity = g === minor ? 0.5 : 0.9;
+      g.material.opacity = g === minor ? 0.35 : 0.7;
       g.material.depthWrite = false;
       gridRoot.add(g);
     }
@@ -94,6 +139,9 @@ export function createViewport(container) {
   resize();
 
   renderer.setAnimationLoop(() => {
+    // keep the sky dome centered on the camera, inside the far plane
+    sky.position.copy(camera.position);
+    sky.scale.setScalar(camera.far * 0.5);
     // belt and braces: panels changing height don't always reach the ResizeObserver
     const s = renderer.getSize(new THREE.Vector2());
     if (s.x !== container.clientWidth || s.y !== container.clientHeight) resize();

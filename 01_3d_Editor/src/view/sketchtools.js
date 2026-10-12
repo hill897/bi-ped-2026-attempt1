@@ -8,7 +8,7 @@ import { kindOf } from '../model/resolve.js';
 import { formatLen } from '../model/expr.js';
 import { snapTo, unitInfo } from '../model/ops.js';
 import {
-  nextName, linkItemNames, dimToRef, dimToLine, lineToPolar, pointDims, setDim, uvToLink,
+  nextName, takenNames, dimToRef, dimToLine, lineToPolar, pointDims, setDim, uvToLink,
 } from '../model/sketch.js';
 import { mulMV, transpose } from '../model/math3.js';
 import { ui, status, tryEdit } from '../ui/uistate.js';
@@ -144,7 +144,7 @@ export function setupSketchTools(view) {
     if (Math.abs(ns[i]) < 0.98) return status('that surface is curved -- pick a flat face (box face, cylinder end)', 'err');
     if (!(s.kind === 'box' || (s.kind === 'cylinder' && i === 2))) return status(`${s.kind}s have no flat face there`, 'err');
     const face = `${ns[i] > 0 ? '+' : '-'}${'xyz'[i]}`;
-    const kn = nextName('sk', linkItemNames(store.doc.links[link]));
+    const kn = nextName('sk', takenNames(store.doc, link));
     if (tryEdit((d) => { d.links[link].sketches ||= {}; d.links[link].sketches[kn] = { shape: name, face, points: {}, lines: {} }; })) {
       enter(link, kn);
       status(`Sketch ${kn} on ${name} ${face}. P = point, L = line, D = dimension, Esc = done.`, 'ok');
@@ -152,7 +152,7 @@ export function setupSketchTools(view) {
   }
 
   function createOnPlane(link, plane) {
-    const kn = nextName('sk', linkItemNames(store.doc.links[link]));
+    const kn = nextName('sk', takenNames(store.doc, link));
     if (tryEdit((d) => { d.links[link].sketches ||= {}; d.links[link].sketches[kn] = { plane, at: 0, points: {}, lines: {} }; })) enter(link, kn);
   }
 
@@ -294,7 +294,7 @@ export function setupSketchTools(view) {
   function hidePreview() { if (preview) preview.visible = false; }
   function showPreview(a, from, to) {
     if (!preview) {
-      preview = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: '#f0a53a', dashSize: 0.2, gapSize: 0.1, depthTest: false }));
+      preview = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: '#ffa24c', dashSize: 0.2, gapSize: 0.1, depthTest: false }));
       preview.renderOrder = 15;
       scene.add(preview);
     }

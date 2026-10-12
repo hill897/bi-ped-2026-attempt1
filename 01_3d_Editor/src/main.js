@@ -1,5 +1,6 @@
 // Prim assembly editor: wires the model (store), the 3-D view, and the panels.
 
+import '@fontsource-variable/nunito'; // bundled locally, works offline
 import * as THREE from 'three';
 import { store } from './model/doc.js';
 import { loadYaml } from './model/yamlio.js';

@@ -110,7 +110,7 @@ export function rotateShape(def, Rd, s) {
 // --- align (the "constrain" tool) -------------------------------------------------
 
 /**
- * Make one face of `self` flush with a face of `target` (same link), with refs:
+ * Make one face of `self` flush with a face of `target` ("shape", or "link.shape" in another link), with refs:
  *   align(self z_min -> target z_max)  =>  from.z = "target.z_max", to.z = "target.z_max + 3/4"
  * `faceSelf` / `faceTarget` are 'min' | 'mid' | 'max'.
  */

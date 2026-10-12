@@ -7,6 +7,7 @@ import { refsOf, formatLen, formatAngle } from '../model/expr.js';
 import { eulerOf } from '../model/math3.js';
 import { loadYaml, dumpYaml } from '../model/yamlio.js';
 import { newShapeDef, reframeShape, translateShape } from '../model/ops.js';
+import { takenNames, allItemNames } from '../model/sketch.js';
 import { el, btn, row, selectField } from './widgets.js';
 import { tryEdit, status } from './uistate.js';
 
@@ -146,7 +147,7 @@ function clearSpotX() {
 }
 
 export function addLink() {
-  const name = uniqueName('link', topNames(store.doc));
+  const name = uniqueName('link', [...topNames(store.doc), ...allItemNames(store.doc)]);
   const x = clearSpotX();
   if (tryEdit((d) => {
     d.links ||= {};
@@ -166,7 +167,7 @@ export function addShape(kind) {
   let link = store.activeLink();
   if (!link) { addLink(); link = store.activeLink(); }
   const shapes = store.doc.links[link].shapes || {};
-  const name = uniqueName(kind, Object.keys(shapes));
+  const name = uniqueName(kind, takenNames(store.doc, link));
   // drop it beside whatever is already in the link, sitting on z = 0 of the link frame
   const env = store.resolved.links[link]?.check.env;
   const at = env ? [Math.ceil(env[1][0] + 1), 0, 0] : [0, 0, 0];

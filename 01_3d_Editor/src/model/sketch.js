@@ -10,6 +10,12 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 /** Names used by shapes and sketches in a link (they share the ref namespace). */
 export const linkItemNames = (L) => [...Object.keys(L?.shapes || {}), ...Object.keys(L?.sketches || {})];
 
+/** Names a new shape / sketch in `link` can't use: its siblings, and other links' names (they'd hide those links from refs). */
+export const takenNames = (doc, link) => [...linkItemNames(doc.links?.[link]), ...Object.keys(doc.links || {}).filter((n) => n !== link)];
+
+/** Every shape / sketch name in the file (a link may not take one). */
+export const allItemNames = (doc) => Object.values(doc.links || {}).flatMap(linkItemNames);
+
 export function nextName(prefix, taken) {
   const set = new Set(taken);
   for (let i = 1; ; i++) if (!set.has(`${prefix}${i}`)) return `${prefix}${i}`;

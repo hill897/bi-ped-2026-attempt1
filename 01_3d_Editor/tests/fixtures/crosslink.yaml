@@ -1,0 +1,87 @@
+# =============================================================================
+# Cross-link fixture assembly spec                             schema_version: 2
+#
+# Written by the prim assembly editor (01_3d_Editor). Conventions: see
+# 00_Build_Files/assembly_template.yaml. Comments are not kept when the editor
+# saves this file -- keep notes in the `source:` fields instead.
+# =============================================================================
+
+schema_version: 2
+
+units:
+  length: in
+  angle: deg
+
+# -----------------------------------------------------------------------------
+# LINKS
+# -----------------------------------------------------------------------------
+links:
+  base:
+    shapes:
+      plate:
+        box: {from: [0, 0, 0], to: [16, 10, 1]}
+
+    sketches:
+      top:
+        shape: plate
+        face: "+z"
+        points:
+          h1: ["top.u_min + 2", "top.v_max - 1"]
+
+    points:
+      hinge: {sketch_point: "top.h1"}
+
+  arm:
+    shapes:
+      stub:
+        box: {center: ["base.plate.x_max", "base.plate.y_min", 0], size: [1, 1, 1]}
+
+      peg:
+        cylinder:
+          center: ["base.top.h1.x", "base.top.h1.y", "base.top.h1.z + peg.length / 2"]
+          axis: z
+          length: "base.plate.z_size * 2"
+          diameter: 1
+
+  lid:
+    shapes:
+      cap:
+        box:
+          center: [0, 0, "base.plate.z_max + 1"]
+          size: ["base.plate.x_size", "arm.peg.diameter", 1]
+        rotate: [0, 15, 0]
+
+      knob:
+        sphere: {center: ["arm.stub.x_mid", "arm.stub.y_mid", "arm.stub.z_max"], diameter: "1/2"}
+
+# -----------------------------------------------------------------------------
+# JOINTS
+# -----------------------------------------------------------------------------
+joints:
+  base_free:
+    type: free
+    parent: world
+    child: base
+
+  arm_free:
+    type: free
+    parent: world
+    child: arm
+
+  lid_hinge:
+    type: revolute
+    parent: base
+    child: lid
+    anchor_parent: hinge
+    anchor_child: [0, 0, 0]
+    axis: z
+    start: 30
+
+# -----------------------------------------------------------------------------
+# SCENE -- world-frame starting poses (free-joint links only)
+# -----------------------------------------------------------------------------
+scene:
+  ground_plane: true
+  spawn:
+    base: {at: [0, 0, 0]}
+    arm: {at: [10, 0, 0], rotate: [0, 0, 90]}

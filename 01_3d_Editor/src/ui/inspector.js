@@ -2,7 +2,7 @@
 
 import { store, uniqueName, topNames, renameShape, renamePoint, renameLink, renameKey, renameSketch, renameSketchItemDoc, dependents, deleteLink, JOINT_TYPES, LENGTH_UNITS, FORCE_UNITS } from '../model/doc.js';
 import { kindOf, FACES } from '../model/resolve.js';
-import { linkItemNames, toCartesian, dimToLine, lineToPolar } from '../model/sketch.js';
+import { linkItemNames, takenNames, allItemNames, toCartesian, dimToLine, lineToPolar } from '../model/sketch.js';
 import { showLen, formatLen, formatAngle, refsOf, evalExpr } from '../model/expr.js';
 import { eulerOf } from '../model/math3.js';
 import {
@@ -59,7 +59,7 @@ function shapePanel({ link, name }) {
 
   out.push(row('Name', textField(name, (n) => {
     n = n.trim();
-    if (!checkName(n, linkItemNames(doc.links[link]), 'Shape')) return;
+    if (!checkName(n, takenNames(doc, link), 'Shape')) return;
     if (tryEdit((d) => renameShape(d, link, name, n))) store.select({ type: 'shape', link, name: n });
   }, 'name')));
   out.push(row('Link', selectField(Object.keys(doc.links), link, (to) => moveShapeToLink(link, name, to), 'link')));
@@ -215,7 +215,7 @@ function linkPanel({ name }) {
   const out = [el('div', { class: 'ins-title' }, el('span', { class: 'swatch', style: `background:${linkColor(doc, name)}` }), name, el('span', { class: 'kind', text: 'link' }))];
   out.push(row('Name', textField(name, (n) => {
     n = n.trim();
-    if (!checkName(n, topNames(doc), 'Link')) return;
+    if (!checkName(n, [...topNames(doc), ...allItemNames(doc)], 'Link')) return;
     if (tryEdit((dd) => renameLink(dd, name, n))) store.select({ type: 'link', name: n });
   }, 'name')));
   out.push(row('Source', textField(d.source ?? '', (v) => setL((l) => { if (v.trim()) l.source = v; else delete l.source; }), 'src', 'drawing name / notes')));
@@ -452,7 +452,8 @@ function settingsPanel() {
 function emptyPanel() {
   const n = Object.keys(store.doc.links || {}).length;
   return [el('div', { class: 'empty' },
-    el('div', { text: `${n} link${n === 1 ? '' : 's'}. Click a shape, or pick something in the tree.` }),
+    el('div', { class: 'hello' }, 'Let\'s build something ', el('span', { text: '✦' })),
+    el('div', { text: `${n} link${n === 1 ? '' : 's'} so far. Click a shape, or pick something in the tree.` }),
     el('div', { class: 'keys' },
       el('kbd', { text: 'W / E / R' }), 'move / rotate / size gizmo',
       el('kbd', { text: 'A' }), 'align a face to another shape (refs)',
@@ -484,7 +485,7 @@ function sketchPanel({ link, name }) {
   const out = [el('div', { class: 'ins-title' }, '✎ ', name, el('span', { class: 'kind', text: `sketch in ${link}` }))];
   out.push(row('Name', textField(name, (n) => {
     n = n.trim();
-    if (!checkName(n, linkItemNames(doc.links[link]), 'Sketch')) return;
+    if (!checkName(n, takenNames(doc, link), 'Sketch')) return;
     if (tryEdit((d) => renameSketch(d, link, name, n))) {
       if (editing) ui.set({ sketch: { link, name: n } });
       store.select({ type: 'sketch', link, name: n });

@@ -24,14 +24,23 @@ export const line = (...kids) => el('div', { class: 'line' }, ...kids);
 export const btn = (text, onclick, extra = {}) => el('button', { class: `btn small ${extra.class || ''}`, onclick, title: extra.title, disabled: extra.disabled }, text);
 export const section = (title, ...kids) => el('div', { class: 'sec' }, el('div', { class: 'h' }, ...(Array.isArray(title) ? title : [title])), ...kids);
 
-/** Commit on Enter or blur, revert on Escape. */
+/**
+ * Commit on Enter or blur, revert on Escape. (Not the 'change' event: browsers skip it when
+ * the text was put there by script -- e.g. a References-panel insert -- so do it ourselves.)
+ */
 function wire(input, original, commit) {
+  let done = false;
+  const finish = () => {
+    if (done || input.value === original) return;
+    done = true;
+    commit(input.value);
+  };
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') input.blur();
+    if (e.key === 'Enter') { finish(); input.blur(); }
     if (e.key === 'Escape') { input.value = original; input.blur(); }
     e.stopPropagation(); // don't trigger editor shortcuts while typing
   });
-  input.addEventListener('change', () => { if (input.value !== original) commit(input.value); });
+  input.addEventListener('blur', finish);
 }
 
 export function textField(value, onCommit, key, placeholder = '') {
@@ -69,7 +78,7 @@ export function exprField(value, onCommit, key, opts = {}) {
     const pick = el('select', { class: 'lnk', title: 'Link this value to a face of another shape (keeps its current value as an offset)', 'data-key': `${key}#lnk` },
       el('option', { value: '', text: '🔗' }),
       ...opts.refOptions.map((r) => el('option', { value: r, text: r })));
-    Object.assign(pick.style, { background: 'none', border: 'none', padding: 0, width: '22px', color: '#6d8fb9', cursor: 'pointer', fontSize: '11px' });
+    Object.assign(pick.style, { background: 'none', border: 'none', padding: 0, width: '22px', color: '#58a9b0', cursor: 'pointer', fontSize: '11px' });
     pick.addEventListener('change', () => { if (pick.value) opts.onLink(pick.value); });
     val.append(pick);
   }

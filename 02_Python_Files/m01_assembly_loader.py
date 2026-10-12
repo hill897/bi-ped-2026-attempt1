@@ -9,6 +9,9 @@ plus what the prim editor (01_3d_Editor) adds:
                            (shape + face) or a link plane (plane + at), referenced as
                            <sketch>.u_min ..., <sketch>.<point>.x|y|z|u|v, <sketch>.<line>.length|angle
   - sketch-point datums:   links.<link>.points.<name>: {sketch_point: "<sketch>.<point>"}
+  - cross-link refs:       <link>.<shape>.x_max, <link>.<sketch>.<point>.x, ... measured in the
+                           ASKING link's frame with the assembly at its rest pose (joint `start`
+                           values, free links at their spawn); loops are hard errors
 
 Use:
     import newton
@@ -37,7 +40,7 @@ TO_N = {"N": 1.0, "lbf": 4.4482216152605}
 
 # --- numbers: 3, "3/4", "12-5/8", "flat_base.x_max - 3/4", "sk.p1.u + 2" -----------------
 MIXED = re.compile(r"(?<![\w.])(\d+)-(\d+/\d+)")                                  # "12-5/8" -> "(12+5/8)"
-REF = re.compile(r"(?<![\w.])([A-Za-z_]\w*)\.([A-Za-z_]\w*)(?:\.([A-Za-z_]\w*))?")  # "a.x_max", "sk.p1.u"
+REF = re.compile(r"(?<![\w.])[A-Za-z_]\w*(?:\.[A-Za-z_]\w*){1,3}(?![\w.])")  # "a.x_max", "sk.p1.u", "leg.sk.p1.x"
 
 
 def num(v, ref=None):
@@ -112,16 +115,19 @@ class Link:
     """Resolves one link's shapes, sketches and points (file units, link frame).
     Everything is resolved on demand, so a reference can point further down the file."""
 
-    def __init__(self, name, d, yaml_dir, file_unit):
+    def __init__(self, name, d, yaml_dir, file_unit, asm=None):
         self.name, self.d = name, d
         self.yaml_dir, self.file_unit = yaml_dir, file_unit
+        self.asm = asm  # the whole assembly, for refs into other links
         self.shapes, self.sketches, self.sk_items, self.busy = {}, {}, {}, set()
         self.partial = {}  # shape name -> size + orientation, while its position is being worked out
         clash = set(d.get("shapes") or {}) & set(d.get("sketches") or {})
         assert not clash, f"link '{name}': {clash} used as both a shape and a sketch name"
-        for shape_name in d["shapes"]:
+
+    def resolve_all(self):
+        for shape_name in self.d["shapes"]:
             self.shape(shape_name)
-        for k, kd in (d.get("sketches") or {}).items():
+        for k, kd in (self.d.get("sketches") or {}).items():
             for p in kd.get("points") or {}:
                 self.sketch_point(k, p)
             for ln in kd.get("lines") or {}:
@@ -138,6 +144,10 @@ class Link:
     def ref(self, text):
         parts = text.split(".")
         shapes, sketches = self.d.get("shapes") or {}, self.d.get("sketches") or {}
+        if parts[0] not in shapes and parts[0] not in sketches and self.asm and parts[0] in self.asm.spec["links"]:
+            if parts[0] != self.name:
+                return self.asm.cross_ref(self.name, parts[0], parts[1:])
+            parts = parts[1:]  # "<this link>.plate.x_max" is just "plate.x_max"
         if len(parts) == 2:
             n, leaf = parts
             if n in shapes:
@@ -382,42 +392,73 @@ class Assembly:
         self.M = TO_M[self.unit]  # file length unit -> meters
         self.materials = spec.get("materials") or {}
         self.default_cfg = (spec.get("defaults") or {}).get("cfg") or {}
-        self.links = {n: Link(n, d, yaml_dir, self.unit) for n, d in spec["links"].items()}
         self.joints = spec["joints"]
         self.spawn = (spec.get("scene") or {}).get("spawn") or {}
         for n in self.spawn:
             assert any(j["child"] == n and j["type"] == "free" for j in self.joints.values()), \
                 f"scene.spawn['{n}']: only free-joint children get a spawn pose"
-        self.pose = {"world": (np.zeros(3), np.eye(3))}  # link frame in the world (file units)
-        for name, j in self.joints.items():
-            if j["parent"] == "world":
-                self._pose_subtree(name)
-        assert set(self.links) <= set(self.pose), f"links with no joint path to world: {set(self.links) - set(self.pose)}"
+        # (a ref's first name is looked up in its own link first, then among the links)
+        names = set(spec["links"])
+        unjoined = {n for n in names if not any(j["child"] == n for j in self.joints.values())}
+        assert not unjoined, f"links with no joint path to world: {unjoined}"
+        # links first, then resolve: a ref may reach into any link (lazily; loops are errors)
+        self.links = {n: Link(n, d, yaml_dir, self.unit, self) for n, d in spec["links"].items()}
+        self.rest, self.busy = {"world": (np.zeros(3), np.eye(3))}, set()
+        for L in self.links.values():
+            L.resolve_all()
+        for n in self.links:
+            self.rest_pose(n)
 
     def anchor(self, link, p):
         if p is None:
             return np.zeros(3)
         return vec(p) if link == "world" else self.links[link].point(p)
 
-    def _pose_subtree(self, jname):
-        j = self.joints[jname]
-        parent, child, kind = j["parent"], j["child"], j["type"]
+    def rest_pose(self, name):
+        """Link frame in the world (file units) at the rest pose: joints at `start`, free links at spawn."""
+        if name in self.rest:
+            return self.rest[name]
+        assert name not in self.busy, f"circular reference: the position of link '{name}' depends on itself"
+        self.busy.add(name)
+        jname, j = next((k, jj) for k, jj in self.joints.items() if jj["child"] == name)
+        kind = j["type"]
         start = num(j.get("start", 0))
         assert start == 0 or kind in ("revolute", "prismatic"), f"joint '{jname}': `start` needs a 1-dof joint"
         if kind == "free":
-            sp = self.spawn.get(child, {})
-            self.pose[child] = (vec(sp.get("at", [0, 0, 0])), euler(sp.get("rotate", [0, 0, 0])))
+            sp = self.spawn.get(name, {})
+            pose = (vec(sp.get("at", [0, 0, 0])), euler(sp.get("rotate", [0, 0, 0])))
         else:  # at joint value 0 the two anchors coincide; `start` moves the child along / about the axis
-            p, R = self.pose[parent]
-            ap, ac = self.anchor(parent, j.get("anchor_parent")), self.anchor(child, j.get("anchor_child"))
+            p, R = self.rest_pose(j["parent"])
+            ap, ac = self.anchor(j["parent"], j.get("anchor_parent")), self.anchor(name, j.get("anchor_child"))
             Rc = euler(j.get("child_rotate", [0, 0, 0]))
             a = axis_vec(j["axis"]) if "axis" in j else np.zeros(3)
             Rj = Rotation.from_rotvec(a * math.radians(start)).as_matrix() if kind == "revolute" else np.eye(3)
             slide = a * start if kind == "prismatic" else np.zeros(3)
-            self.pose[child] = (p + R @ (ap + slide - Rj @ Rc @ ac), R @ Rj @ Rc)
-        for name, jj in self.joints.items():
-            if jj["parent"] == child:
-                self._pose_subtree(name)
+            pose = (p + R @ (ap + slide - Rj @ Rc @ ac), R @ Rj @ Rc)
+        self.rest[name] = pose
+        self.busy.discard(name)
+        return pose
+
+    def cross_ref(self, frm, to, parts):
+        """'<to>.<parts>' asked from link `frm`, measured in `frm`'s frame at the rest pose."""
+        L = self.links[to]
+        shapes, sketches = L.d.get("shapes") or {}, L.d.get("sketches") or {}
+        n, rest = parts[0], parts[1:]
+        (pf, Rf), (pt, Rt) = self.rest_pose(frm), self.rest_pose(to)
+        R, p = Rf.T @ Rt, Rf.T @ (pt - pf)  # to's frame -> frm's frame
+        if n in shapes:
+            m = re.fullmatch(r"([xyz])_(min|mid|max|size)", rest[0]) if len(rest) == 1 else None
+            if not m:
+                return L.shape_ref(n, rest[0])  # diameter / length read the same from anywhere
+            s = L.shape(n)
+            lo, hi = bounds({**s, "c": p + R @ s["c"], "R": R @ s["R"]})
+            i = "xyz".index(m[1])
+            return float({"min": lo[i], "mid": (lo[i] + hi[i]) / 2, "max": hi[i], "size": hi[i] - lo[i]}[m[2]])
+        if n in sketches:
+            if len(rest) == 2 and rest[1] in ("x", "y", "z") and rest[0] in (sketches[n].get("points") or {}):
+                return float((p + R @ L.sketch_point(n, rest[0])[2])["xyz".index(rest[1])])
+            return L.ref(".".join(parts))  # u, v, face edges, line length / angle: the sketch's own
+        raise KeyError(f"no shape or sketch {n!r} in link {to!r}")
 
     # --- Newton --------------------------------------------------------------------
     def build(self, builder):
@@ -464,7 +505,7 @@ class Assembly:
             ap, ac = self.anchor(parent, j.get("anchor_parent")), self.anchor(child, j.get("anchor_child"))
             Rc = euler(j.get("child_rotate", [0, 0, 0]))
             start = num(j.get("start", 0))
-            out.body[child] = builder.add_link(xform=to_wp(*self.pose[child]), label=child)
+            out.body[child] = builder.add_link(xform=to_wp(*self.rest_pose(child)), label=child)
             add_shapes(out.body[child], self.links[child])
             # remaining keys are Newton add_joint_* arguments; limits in deg (revolute) or length (prismatic)
             kw = {k: v for k, v in j.items()

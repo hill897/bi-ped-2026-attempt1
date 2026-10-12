@@ -1,16 +1,18 @@
 // Numbers and expressions, exactly as the Python loader reads them:
 //   3   "3/4"   "12-5/8"   "-5/16"   "flat_base.x_max - 3/4"   "(a.x_min + a.x_max) / 2"
-// References (all within one link; the link resolver decides what they mean):
+// References (the link resolver decides what they mean):
 //   <shape>.x_min | x_mid | x_max | x_size     (y, z too)  envelope in the link frame
 //   <shape>.diameter | <shape>.length                       sphere / cylinder / capsule
 //   <sketch>.u_min | u_mid | u_max (v too)                  edges of the face it is drawn on
 //   <sketch>.<point>.x | y | z | u | v                      a sketch point
 //   <sketch>.<line>.length | angle                          a sketch line
+//   <link>.<any of the above>                               from another link, measured in THIS
+//                                                           link's frame at the rest pose
 // A small recursive-descent parser -- no eval.
 
-const MIXED = /(?<![\w.])(\d+)-(\d+\/\d+)/g;                                       // "12-5/8" -> "(12+5/8)"
-const REF_G = /(?<![\w.])([A-Za-z_]\w*)\.([A-Za-z_]\w*)(?:\.([A-Za-z_]\w*))?/g;    // "a.x_max", "sk.p1.u"
-const TOKEN = /\s*(?:(\d+\.?\d*(?:[eE][-+]?\d+)?|\.\d+(?:[eE][-+]?\d+)?)|([A-Za-z_]\w*(?:\.[A-Za-z_]\w*){1,2})(?![\w.])|([A-Za-z_][\w.]*)|([-+*/()]))/y;
+const MIXED = /(?<![\w.])(\d+)-(\d+\/\d+)/g;                                    // "12-5/8" -> "(12+5/8)"
+const REF_G = /(?<![\w.])[A-Za-z_]\w*(?:\.[A-Za-z_]\w*){1,3}(?![\w.])/g;        // "a.x_max", "sk.p1.u", "leg.sk.p1.x"
+const TOKEN = /\s*(?:(\d+\.?\d*(?:[eE][-+]?\d+)?|\.\d+(?:[eE][-+]?\d+)?)|([A-Za-z_]\w*(?:\.[A-Za-z_]\w*){1,3})(?![\w.])|([A-Za-z_][\w.]*)|([-+*/()]))/y;
 
 function tokenize(s) {
   const out = [];
@@ -79,25 +81,40 @@ export function evalVec(v, ref) {
   return v.map((x) => evalExpr(x, ref));
 }
 
-/** Refs used by a value: [{shape, item, leaf, text}]. `shape` is the first name (a shape or a sketch). */
+/**
+ * Refs used by a value: [{parts, shape, item, leaf, text}]. `shape` is the first name (a shape,
+ * a sketch, or a link for cross-link refs), `item` the name before the leaf in 3+ part refs.
+ */
 export function refsOf(v) {
   if (typeof v !== 'string') return [];
-  return [...v.matchAll(REF_G)].map((m) => ({ shape: m[1], item: m[3] !== undefined ? m[2] : undefined, leaf: m[3] ?? m[2], text: m[0] }));
+  return [...v.matchAll(REF_G)].map((m) => {
+    const parts = m[0].split('.');
+    return { parts, shape: parts[0], item: parts.length >= 3 ? parts[parts.length - 2] : undefined, leaf: parts[parts.length - 1], text: m[0] };
+  });
 }
 
 export const hasRef = (v) => refsOf(v).length > 0;
 
-/** Rename shape / sketch `from` -> `to` inside an expression. */
-export function renameRef(v, from, to) {
+/**
+ * Rename inside an expression: every ref that starts with `path` (and goes deeper than it)
+ * gets its last path name replaced. renamePath(v, ['leg', 'thigh'], 'femur'):
+ *   "leg.thigh.x_max" -> "leg.femur.x_max";   "leg.thigh" (no leaf) and "thigh.x_max" stay.
+ */
+export function renamePath(v, path, to) {
   if (typeof v !== 'string') return v;
-  return v.replace(REF_G, (m, s, b, c) => (s === from ? [to, b, c].filter((x) => x !== undefined).join('.') : m));
+  return v.replace(REF_G, (m) => {
+    const parts = m.split('.');
+    if (parts.length <= path.length || path.some((p, i) => parts[i] !== p)) return m;
+    parts[path.length - 1] = to;
+    return parts.join('.');
+  });
 }
 
+/** Rename shape / sketch (or link) `from` -> `to` where it is the first name of a ref. */
+export const renameRef = (v, from, to) => renamePath(v, [from], to);
+
 /** Rename a sketch's point / line `from` -> `to` inside an expression ("sk.p1.u" -> "sk.hole.u"). */
-export function renameSketchItem(v, sketch, from, to) {
-  if (typeof v !== 'string') return v;
-  return v.replace(REF_G, (m, s, b, c) => (s === sketch && c !== undefined && b === from ? `${s}.${to}.${c}` : m));
-}
+export const renameSketchItem = (v, sketch, from, to) => renamePath(v, [sketch, from], to);
 
 // --- writing numbers back -----------------------------------------------------
 
