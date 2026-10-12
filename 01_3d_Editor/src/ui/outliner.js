@@ -6,11 +6,13 @@ import { kindOf } from '../model/resolve.js';
 import { el, btn, rerender } from './widgets.js';
 import { linkColor, keyOf } from '../view/meshes.js';
 import { addLink, moveShapeToLink, newJointDialog, hooks } from './actions.js';
+import { ui } from './uistate.js';
 
 const ICON = { box: '▣', sphere: '●', cylinder: '▮', capsule: '⬭', ellipsoid: '⬮', mesh: '△', mirror: '⇋' };
 
 export function setupOutliner(container) {
   const collapsed = new Set();
+  const expanded = new Set(); // sketches the user opened
 
   function item(label, sel, { ico = '', level = 0, tag = '', bad = false, swatch = null, drag = null, drop = null } = {}) {
     const it = el('div', {
@@ -62,6 +64,28 @@ export function setupOutliner(container) {
         const visual = sd?.cfg?.has_shape_collision === false;
         out.push(item(sn, sel, { ico: ICON[kindOf(sd)] || '?', level: 1, bad: badKeys.has(keyOf(sel)), tag: visual ? 'visual' : '', drag: { link: ln, name: sn } }));
       }
+      for (const [kn, K] of Object.entries(L.sketches || {})) {
+        const sel = { type: 'sketch', link: ln, name: kn };
+        const key = `${ln}/#${kn}`;
+        const editing = ui.sketch?.link === ln && ui.sketch.name === kn;
+        const inside = store.selection?.link === ln && store.selection?.sketch === kn;
+        const kopen = editing || inside || expanded.has(key);
+        const where = K?.shape !== undefined ? `${K.shape} ${K.face}` : `${K?.plane} plane`;
+        const row = item(kn, sel, { ico: '✎', level: 1, bad: badKeys.has(keyOf(sel)), tag: editing ? 'editing' : where });
+        row.querySelector('.ico').after(el('span', { class: 'ico', text: kopen ? '▾' : '▸', style: 'cursor:pointer', onclick: (e) => { e.stopPropagation(); if (expanded.has(key)) expanded.delete(key); else expanded.add(key); render(); } }));
+        row.ondblclick = (e) => { e.stopPropagation(); hooks.enterSketch(ln, kn); };
+        row.title = `${kn} -- double-click to edit`;
+        out.push(row);
+        if (!kopen) continue;
+        for (const pn of Object.keys(K?.points || {})) {
+          const ps = { type: 'skpoint', link: ln, sketch: kn, name: pn };
+          out.push(item(pn, ps, { ico: '·', level: 2, bad: badKeys.has(keyOf(ps)) }));
+        }
+        for (const n of Object.keys(K?.lines || {})) {
+          const ls = { type: 'skline', link: ln, sketch: kn, name: n };
+          out.push(item(n, ls, { ico: '╱', level: 2, bad: badKeys.has(keyOf(ls)) }));
+        }
+      }
       for (const pn of Object.keys(L.points || {})) {
         const sel = { type: 'point', link: ln, name: pn };
         out.push(item(pn, sel, { ico: '·', level: 1, bad: badKeys.has(keyOf(sel)), tag: 'point' }));
@@ -82,9 +106,8 @@ export function setupOutliner(container) {
 
   let queued = false;
   const render = () => { queued = false; rerender(container, build); };
-  store.subscribe((why) => {
-    if (why === 'preview') return;
-    if (!queued) { queued = true; requestAnimationFrame(render); }
-  });
+  const schedule = () => { if (!queued) { queued = true; requestAnimationFrame(render); } };
+  store.subscribe((why) => { if (why !== 'preview') schedule(); });
+  ui.subscribe(schedule);
   render();
 }

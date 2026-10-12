@@ -2,8 +2,9 @@
 #### 10/12/2026
 
 A local-only three.js editor for building robot assemblies out of primitive shapes and saving them as
-schema-v2 assembly YAML (see `../00_Build_Files/assembly_template.yaml`), the same format the
-teeter-totter loader (`21_Teeter_Toter_project/.../f01_teeter_totter_sim.py`) reads.
+schema-v2 assembly YAML (see `../00_Build_Files/assembly_template.yaml`). It writes the teeter-totter
+format plus a few extensions (ellipsoids, sketches, more refs). The Python loader that reads all of it is
+`../02_Python_Files/m01_assembly_loader.py`.
 
 ## Run it
 
@@ -25,15 +26,17 @@ Save never writes over `assembly_template.yaml` (that would strip its comments);
 **Import…** reads a YAML from anywhere (another project, for example); Save then writes a copy into 00_Build_Files.
 Unsaved work is also kept in the browser, and you're offered it back after a crash or a closed tab.
 
-`npm test` runs the model tests: expressions, the resolver against the teeter-totter file, YAML round
-trip, and the editing operations.
+`npm test` runs the model tests: expressions, the resolver against the teeter-totter file, sketches,
+dimensions, YAML round trip, and the editing operations. `tests/fixtures/sketch_demo.yaml` uses every
+feature, and the editor and the Python loader resolve it to the same numbers.
 
 ## How it maps to the YAML
 
 | In the editor | In the file |
 |---|---|
 | Box / Sphere / Cylinder / Capsule / Ellipsoid buttons | `links.<link>.shapes.<name>` |
-| Points (P, or "Add center point") | `links.<link>.points` (`[x, y, z]` or `{center_of: shape}`) |
+| Points (P, or "Add center point") | `links.<link>.points` (`[x, y, z]`, `{center_of: shape}` or `{sketch_point: sk.p}`) |
+| Sketches (K, then click a face; or "Sketch on XY" on a link) | `links.<link>.sketches.<name>` |
 | Links (+ Link) | `links.<name>`; a new link gets a free joint and a `scene.spawn` |
 | Joints (Joint, or "Attach to" on a link) | `joints.<name>` with anchors, axis, limits, … |
 | Bands (B, then click two points) | `bands.<name>` |
@@ -41,6 +44,40 @@ trip, and the editing operations.
 
 Everything is in the file's units (inches by default) and degrees, in Newton's Z-up frame. Fields
 accept the same values the loader does: `3`, `"3/4"`, `"12-5/8"`, `"flat_base.x_max - 3/4"`.
+
+### References panel (the column next to the inspector)
+This panel lists every value a field can refer to, grouped **link ▸ shape / sketch**:
+- each shape's `x_min x_mid x_max x_size` (y and z too), plus `diameter` and `length`
+- each sketch's face edges (`u_min` … `v_max`), its points (`u v x y z`) and its lines (`length`, `angle`)
+
+To use it:
+1. Click into any number field in the inspector.
+2. Click a value in the panel. Its ref (`plate.x_max`) goes in at the cursor. A field that holds only a
+   number is replaced.
+3. Type the rest (`+ 1/2`) and press Enter.
+
+**Alt+click** inserts the number instead of the ref. On a sketch point, the **xyz** chip fills a whole
+[x, y, z] field at once, which puts a shape's center right on that point. Hovering a value highlights
+it in the 3-D view. Groups collapse, and the filter box finds things by name (`x_max`, `hole`).
+Refs only work inside one link, so the panel opens the link of the field you're editing.
+
+### Sketches (Inventor-style)
+1. Press **K** (or click **Sketch**) and click a flat face: any box face, or a cylinder end. On a link,
+   **Sketch on XY / XZ / YZ** draws on a link plane instead. The view turns to look straight at it.
+2. **P** places points; they snap to the grid.
+3. **L** draws lines between points. It snaps to existing points and chains until you press Esc.
+4. **D** dimensions:
+   - Click a point, then what to measure from: a face edge, a center line, another point
+     (then choose ↔ / ↕ / both) or a line (along + offset). Type the distance, then press Enter.
+   - Click a line instead to dimension its length and angle.
+   - Click any blue dimension label to change its value.
+5. **Esc** stops the current tool. A second Esc finishes the sketch.
+
+Points and lines are reference geometry: they're saved in the file, but they aren't physics shapes.
+Use them through refs, e.g. a cylinder `from: ["top.h1.x", "top.h1.y", "top.h1.z"]`, or through
+**Make link point** for joint anchors and band hooks. Dimensions are "driving": each one is
+`<reference> + <distance>` on a point's coordinate. There's no constraint solver, so what you see is
+exactly what's in the YAML.
 
 ### Constraints = shape refs
 - **Align (A):** select a shape, press A, click one of its faces, then click a face on another shape
@@ -68,28 +105,18 @@ The panel shows the loader's hard errors before the loader sees them: bad refs a
 mismatch, spawn on a non-free link, links with no joint path to world, a band without
 `units.force`, and so on. Click a row to jump to the culprit.
 
-## Ellipsoid (editor extension to schema v2)
+## Loading it in Python
 
-`ellipsoid: {center: [x, y, z], size: [dx, dy, dz]}`. Size is the full diameters along the shape's own
-axes, with optional `rotate`. The teeter-totter loader doesn't know it yet. To support it, add these
-three pieces to your Python loader (check `add_shape_ellipsoid`'s argument names against your Newton
-version):
+`../02_Python_Files/m01_assembly_loader.py` reads everything the editor writes: schema v2, ellipsoids
+(`add_shape_ellipsoid`), the extra refs, sketches and `sketch_point` datums. It builds the Newton model:
 
 ```python
-# Link.make
-elif "ellipsoid" in d:
-    g = d["ellipsoid"]
-    s.update(kind="ellipsoid", c=self.vec(g["center"]), half=self.vec(g["size"]) / 2)
-
-# bounds()
-elif kind == "ellipsoid":
-    e = np.sqrt(((R * s["half"]) ** 2).sum(1))
-
-# add_shapes()
-elif s["kind"] == "ellipsoid":
-    a, b, c = s["half"] * M
-    builder.add_shape_ellipsoid(**args, a=a, b=b, c=c)
+from m01_assembly_loader import load_assembly
+asm = load_assembly("../00_Build_Files/biped.yaml")
+built = asm.build(builder)          # built.body / built.joint ids, built.bands in SI units
 ```
+
+The teeter-totter loader in project 21 doesn't understand the extensions. Use this one for new files.
 
 ## Code map
 
@@ -97,12 +124,14 @@ elif s["kind"] == "ellipsoid":
 vite.config.js        dev server (127.0.0.1) + the /api file endpoints
 src/model/            no three.js in here -- runs under node --test
   expr.js             number / expression parser and the fraction formatter
-  resolve.js          port of the Python loader: shapes, points, check, joint poses, bands
+  resolve.js          port of the Python loader: shapes, sketches, points, check, joint poses, bands
+  sketch.js           dimension operations (driving dims, no solver)
   ops.js              move / rotate / resize / align / convert, keeping refs where possible
   yamlio.js           load, and a writer that matches the hand-written style
   doc.js              the store: doc, undo / redo, selection, renames, validation
-src/view/             three.js: viewport, meshes, picking + gizmo + click tools
-src/ui/               toolbar, tree, inspector, actions (file I/O, add / delete)
+src/view/             three.js: viewport, meshes, picking + gizmo + click tools,
+                      sketchview.js / sketchtools.js for sketch mode
+src/ui/               toolbar, tree, inspector, references panel (refs.js), actions (file I/O, add / delete)
 tests/                node:test, with a copy of teeter_totter.yaml as the fixture
 ```
 

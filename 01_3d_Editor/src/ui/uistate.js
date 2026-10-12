@@ -11,6 +11,10 @@ export const ui = {
   rotSnap: 15,            // degrees, 0 = off
   xray: false,
   labels: true,
+  sketch: null,           // {link, name} while a sketch is being edited
+  hoverRef: null,         // {link, text} while hovering a References chip (set directly, not via set())
+  hideSketches: false,    // only draw the sketch being edited / selected
+  showRefs: true,         // References column visible
   listeners: new Set(),
 
   set(patch) {

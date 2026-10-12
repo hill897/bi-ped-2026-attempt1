@@ -28,15 +28,34 @@ export function bounds(s) {
   return [sub(c, e), add(c, e)];
 }
 
+// --- sketch planes -------------------------------------------------------------
+// A face named by the shape's own axis. u / v run along the face so that
+// u x v = the outward normal; on vertical faces v is the shape's +z ("up").
+const FACE_UV = {
+  '+x': [[0, 1, 0], [0, 0, 1]], '-x': [[0, -1, 0], [0, 0, 1]],
+  '+y': [[-1, 0, 0], [0, 0, 1]], '-y': [[1, 0, 0], [0, 0, 1]],
+  '+z': [[1, 0, 0], [0, 1, 0]], '-z': [[1, 0, 0], [0, -1, 0]],
+};
+// Link planes: `at` is the coordinate of the plane on its fixed axis (xz at y = at).
+const PLANE_UV = {
+  xy: { U: [1, 0, 0], V: [0, 1, 0], axis: 2 },
+  xz: { U: [1, 0, 0], V: [0, 0, 1], axis: 1 },
+  yz: { U: [0, 1, 0], V: [0, 0, 1], axis: 0 },
+};
+export const FACES = Object.keys(FACE_UV);
+
 // --- one link ----------------------------------------------------------------
 export class LinkResolver {
   constructor(name, d) {
     this.name = name;
     this.d = d || {};
     this.shapes = {};   // name -> resolved shape (or {error})
+    this.sketches = {}; // name -> resolved sketch (or {error})
     this.busy = new Set();
+    this.partial = {};  // shape name -> size + orientation, while its position is being worked out
     this.ref = this.ref.bind(this);
     for (const n of Object.keys(this.d.shapes || {})) this.shape(n);
+    for (const n of Object.keys(this.d.sketches || {})) this.sketchAll(n);
     this.points = {};
     for (const n of Object.keys(this.d.points || {})) {
       try { this.points[n] = { p: this.point(n) }; } catch (e) { this.points[n] = { error: e.message }; }
@@ -47,12 +66,195 @@ export class LinkResolver {
   num(v) { return evalExpr(v, this.ref); }
   vec(v) { return evalVec(v, this.ref); }
 
-  ref(shape, axis, face) {
-    if (!(shape in (this.d.shapes || {}))) throw new Error(`no shape "${shape}" in link "${this.name}"`);
-    const s = this.shape(shape);
-    if (s.error) throw new Error(`"${shape}" is broken`);
-    const [lo, hi] = s.aabb, i = 'xyz'.indexOf(axis);
-    return { min: lo[i], mid: (lo[i] + hi[i]) / 2, max: hi[i] }[face];
+  /** "plate.x_max", "arm.length", "sk.u_min", "sk.p1.u", "sk.l1.angle" -> number */
+  ref(text) {
+    const parts = text.split('.');
+    const shapes = this.d.shapes || {}, sketches = this.d.sketches || {};
+    if (parts.length === 2) {
+      const [n, leaf] = parts;
+      if (n in shapes) return this.shapeRef(n, leaf);
+      if (n in sketches) return this.sketchEdgeRef(n, leaf);
+      throw new Error(`no shape or sketch "${n}" in link "${this.name}"`);
+    }
+    const [k, item, leaf] = parts;
+    if (!(k in sketches)) throw new Error(`no sketch "${k}" in link "${this.name}"`);
+    const K = sketches[k] || {};
+    if (item in (K.points || {})) {
+      const p = this.sketchPoint(k, item);
+      if ('uv'.includes(leaf) && leaf.length === 1) return leaf === 'u' ? p.u : p.v;
+      if ('xyz'.includes(leaf) && leaf.length === 1) return p.p['xyz'.indexOf(leaf)];
+      throw new Error(`${text}: a point has .x .y .z (link frame) and .u .v (sketch)`);
+    }
+    if (item in (K.lines || {})) {
+      const l = this.sketchLine(k, item);
+      if (leaf === 'length' || leaf === 'angle') return l[leaf];
+      throw new Error(`${text}: a line has .length and .angle`);
+    }
+    throw new Error(`no point or line "${item}" in sketch "${k}"`);
+  }
+
+  shapeRef(n, leaf) {
+    if (this.busy.has(n)) {
+      // A shape may use its own SIZE while placing itself ("box.z_min - cyl.diameter / 2"):
+      // sizes are worked out before position. Its own position is a real loop.
+      const p = this.partial[n];
+      const m = leaf.match(/^([xyz])_size$/);
+      if (p && (m || (leaf === 'diameter' && p.r !== undefined) || (leaf === 'length' && p.length !== undefined))) {
+        if (!m) return leaf === 'diameter' ? 2 * p.r : p.length;
+        const [lo, hi] = bounds({ ...p, c: [0, 0, 0] }), i = 'xyz'.indexOf(m[1]);
+        return hi[i] - lo[i];
+      }
+      throw new Error(p
+        ? `"${n}.${leaf}" refers to the shape's own position -- inside itself only its sizes (x_size, diameter, length …) can be used`
+        : `"${n}.${leaf}": this shape's size comes from its from/to corners, so it can't refer to itself`);
+    }
+    const s = this.shape(n);
+    if (s.error) throw new Error(`"${n}" is broken`);
+    const m = leaf.match(/^([xyz])_(min|mid|max|size)$/);
+    if (m) {
+      const [lo, hi] = s.aabb, i = 'xyz'.indexOf(m[1]);
+      return { min: lo[i], mid: (lo[i] + hi[i]) / 2, max: hi[i], size: hi[i] - lo[i] }[m[2]];
+    }
+    if (leaf === 'diameter' && s.r !== undefined) return 2 * s.r;
+    if (leaf === 'length' && s.length !== undefined) return s.length;
+    throw new Error(`"${n}.${leaf}": use x_min / x_mid / x_max / x_size (y, z too)${s.r !== undefined ? ', diameter' : ''}${s.length !== undefined ? ', length' : ''}`);
+  }
+
+  sketchEdgeRef(k, leaf) {
+    const K = this.sketch(k);
+    const m = leaf.match(/^([uv])_(min|mid|max)$/);
+    if (!m) throw new Error(`"${k}.${leaf}": a sketch has u_min / u_mid / u_max (v too) and points / lines`);
+    if (!K.ext) throw new Error(`"${k}" is on a plane, so it has no face edges`);
+    const [lo, hi] = K.ext[m[1]];
+    return { min: lo, mid: (lo + hi) / 2, max: hi }[m[2]];
+  }
+
+  // --- sketches ----------------------------------------------------------------
+  /** Sketch frame in the link frame: origin o, in-plane U / V, normal N, face extents. */
+  sketch(k) {
+    if (this.sketches[k]) {
+      if (this.sketches[k].error) throw new Error(`sketch "${k}" is broken`);
+      return this.sketches[k];
+    }
+    const key = `#${k}`;
+    if (this.busy.has(key)) throw new Error(`circular reference through sketch "${k}"`);
+    this.busy.add(key);
+    try {
+      const def = (this.d.sketches || {})[k] || {};
+      if (k in (this.d.shapes || {})) throw new Error(`"${k}" is also a shape name`);
+      const on = def; // shape + face, or plane + at
+      let K;
+      if (on.shape !== undefined) {
+        const face = /^[xyz]$/.test(on.face) ? `+${on.face}` : on.face;
+        if (!FACE_UV[face]) throw new Error(`face must be one of ${FACES.join(' ')}`);
+        if (!(on.shape in (this.d.shapes || {}))) throw new Error(`no shape "${on.shape}"`);
+        const s = this.shape(on.shape);
+        if (s.error) throw new Error(`"${on.shape}" is broken`);
+        const i = 'xyz'.indexOf(face[1]), sg = face[0] === '-' ? -1 : 1;
+        const [u, v] = FACE_UV[face];
+        let half, ext;
+        if (s.kind === 'box') {
+          half = s.half;
+          const iu = u.findIndex((x) => x !== 0), iv = v.findIndex((x) => x !== 0);
+          ext = { u: [-half[iu], half[iu]], v: [-half[iv], half[iv]] };
+        } else if (s.kind === 'cylinder' && i === 2) {
+          half = [s.r, s.r, s.length / 2];
+          ext = { u: [-s.r, s.r], v: [-s.r, s.r] };
+        } else {
+          throw new Error(`${s.kind} "${on.shape}" has no flat ${face} face (boxes: any face, cylinders: ±z ends)`);
+        }
+        const n = [0, 0, 0];
+        n[i] = sg;
+        K = {
+          o: add(s.c, mulMV(s.R, scale(n, half[i]))), U: mulMV(s.R, u), V: mulMV(s.R, v), N: mulMV(s.R, n),
+          ext, round: s.kind === 'cylinder',
+        };
+      } else if (on.plane !== undefined) {
+        const P = PLANE_UV[on.plane];
+        if (!P) throw new Error('plane must be xy, xz or yz');
+        const o = [0, 0, 0];
+        o[P.axis] = evalExpr(on.at ?? 0, this.ref);
+        K = { o, U: P.U, V: P.V, N: [P.U[1] * P.V[2] - P.U[2] * P.V[1], P.U[2] * P.V[0] - P.U[0] * P.V[2], P.U[0] * P.V[1] - P.U[1] * P.V[0]], ext: null };
+      } else {
+        throw new Error('a sketch needs shape + face, or plane + at');
+      }
+      this.sketches[k] = { ...K, points: {}, lines: {} };
+      return this.sketches[k];
+    } catch (e) {
+      this.sketches[k] = { error: e.message, points: {}, lines: {} };
+      throw e;
+    } finally {
+      this.busy.delete(key);
+    }
+  }
+
+  /** Resolve a sketch and everything in it, collecting per-item errors. */
+  sketchAll(k) {
+    try { this.sketch(k); } catch { return; }
+    const def = this.d.sketches[k];
+    for (const p of Object.keys(def.points || {})) try { this.sketchPoint(k, p); } catch { /* recorded */ }
+    for (const l of Object.keys(def.lines || {})) try { this.sketchLine(k, l); } catch { /* recorded */ }
+  }
+
+  /** Sketch point -> {u, v, p (link frame)} */
+  sketchPoint(k, name) {
+    const K = this.sketch(k);
+    const have = K.points[name];
+    if (have) { if (have.error) throw new Error(`"${k}.${name}" is broken`); return have; }
+    const key = `${k}.${name}`;
+    if (this.busy.has(key)) throw new Error(`circular reference through "${key}"`);
+    this.busy.add(key);
+    try {
+      const d = (this.d.sketches[k].points || {})[name];
+      if (d === undefined) throw new Error(`no point "${name}" in sketch "${k}"`);
+      let u, v;
+      if (Array.isArray(d)) {
+        if (d.length !== 2) throw new Error('a sketch point is [u, v]');
+        [u, v] = d.map((x) => this.num(x));
+      } else if (d && d.from !== undefined) { // polar: angle from +u, distance
+        const a = this.sketchPoint(k, d.from), ang = this.num(d.angle ?? 0) * Math.PI / 180, r = this.num(d.dist ?? 0);
+        u = a.u + r * Math.cos(ang); v = a.v + r * Math.sin(ang);
+      } else if (d && d.line !== undefined) { // along a line, then square off it (+offset = left of the line)
+        const l = this.sketchLine(k, d.line);
+        const t = [Math.cos(l.angle * Math.PI / 180), Math.sin(l.angle * Math.PI / 180)];
+        const along = this.num(d.along ?? 0), off = this.num(d.offset ?? 0);
+        u = l.a[0] + along * t[0] - off * t[1]; v = l.a[1] + along * t[1] + off * t[0];
+      } else {
+        throw new Error('a sketch point is [u, v], {from, angle, dist} or {line, along, offset}');
+      }
+      const out = { u, v, p: add(K.o, add(scale(K.U, u), scale(K.V, v))) };
+      K.points[name] = out;
+      return out;
+    } catch (e) {
+      K.points[name] = { error: e.message };
+      throw e;
+    } finally {
+      this.busy.delete(key);
+    }
+  }
+
+  /** Sketch line -> {a: [u, v], b: [u, v], length, angle (deg from +u)} */
+  sketchLine(k, name) {
+    const K = this.sketch(k);
+    const have = K.lines[name];
+    if (have) { if (have.error) throw new Error(`"${k}.${name}" is broken`); return have; }
+    const key = `${k}.${name}`;
+    if (this.busy.has(key)) throw new Error(`circular reference through "${key}"`);
+    this.busy.add(key);
+    try {
+      const d = (this.d.sketches[k].lines || {})[name];
+      if (!d || d.from === undefined || d.to === undefined) throw new Error('a line is {from: point, to: point}');
+      const a = this.sketchPoint(k, d.from), b = this.sketchPoint(k, d.to);
+      const du = b.u - a.u, dv = b.v - a.v;
+      const out = { a: [a.u, a.v], b: [b.u, b.v], length: Math.hypot(du, dv), angle: Math.atan2(dv, du) * 180 / Math.PI };
+      K.lines[name] = out;
+      return out;
+    } catch (e) {
+      K.lines[name] = { error: e.message };
+      throw e;
+    } finally {
+      this.busy.delete(key);
+    }
   }
 
   shape(name) {
@@ -62,56 +264,71 @@ export class LinkResolver {
       const d = this.d.shapes[name];
       let s;
       try {
-        s = kindOf(d) === 'mirror' ? this.mirror(d) : this.make(d);
+        s = kindOf(d) === 'mirror' ? this.mirror(d) : this.make(d, name);
         s.aabb = bounds(s);
       } catch (e) {
         s = { error: e.message };
       }
       this.busy.delete(name);
+      delete this.partial[name];
       this.shapes[name] = s;
     }
     return this.shapes[name];
   }
 
-  make(d) {
+  /**
+   * Two phases: size + orientation first (published in this.partial[name], so the
+   * shape's own position may use them), then position. from/to forms get their
+   * size from their position, so they publish nothing early.
+   */
+  make(d, name) {
     const kind = kindOf(d);
     if (!kind) throw new Error('no shape type (box / sphere / cylinder / capsule / ellipsoid / mesh / mirror)');
     const g = d[kind] || {};
     const s = { kind, R: I3(), cfg: d.cfg || {}, material: d.material };
+    const rotate = () => { if (d.rotate) s.R = mulMM(euler(this.vec(d.rotate)), s.R); };
+    const publish = () => { this.partial[name] = s; };
     if (kind === 'box') {
       const forms = ['from' in g && 'to' in g, 'min' in g && 'size' in g, 'center' in g && 'size' in g].filter(Boolean);
       if (forms.length !== 1) throw new Error('box needs exactly one of: from+to, min+size, center+size');
-      let c, size;
-      if ('from' in g) {
-        const a = this.vec(g.from), b = this.vec(g.to);
-        c = scale(add(a, b), 0.5); size = sub(b, a).map(Math.abs);
-      } else if ('min' in g) {
-        size = this.vec(g.size); c = add(this.vec(g.min), scale(size, 0.5));
-      } else {
-        c = this.vec(g.center); size = this.vec(g.size);
-      }
       if (('from' in g || 'min' in g) && d.rotate) throw new Error('from/to and min/size are only allowed on unrotated boxes -- use center+size');
-      Object.assign(s, { c, half: scale(size, 0.5) });
-    } else if (kind === 'sphere') {
-      Object.assign(s, { c: this.vec(g.center), r: this.num(g.diameter) / 2 });
-    } else if (kind === 'ellipsoid') {
-      Object.assign(s, { c: this.vec(g.center), half: scale(this.vec(g.size), 0.5) });
-    } else if (kind === 'cylinder' || kind === 'capsule') {
-      let c, axis, length;
       if ('from' in g) {
         const a = this.vec(g.from), b = this.vec(g.to);
-        c = scale(add(a, b), 0.5); axis = sub(b, a); length = norm(axis);
-        if (length < 1e-12) throw new Error('from and to are the same point');
+        Object.assign(s, { c: scale(add(a, b), 0.5), half: scale(sub(b, a).map(Math.abs), 0.5) });
+        rotate();
       } else {
-        c = this.vec(g.center); axis = axisVec(g.axis ?? 'z', (v) => this.vec(v)); length = this.num(g.length);
+        s.half = scale(this.vec(g.size), 0.5);
+        rotate();
+        publish();
+        s.c = 'min' in g ? add(this.vec(g.min), s.half) : this.vec(g.center);
       }
-      const r = this.num(g.diameter) / 2;
-      if (kind === 'capsule' && length < 2 * r) throw new Error('capsule length (tip to tip) is shorter than its diameter');
-      Object.assign(s, { c, R: zTo(axis), r, length });
+    } else if (kind === 'sphere') {
+      s.r = this.num(g.diameter) / 2;
+      publish();
+      s.c = this.vec(g.center);
+    } else if (kind === 'ellipsoid') {
+      s.half = scale(this.vec(g.size), 0.5);
+      rotate();
+      publish();
+      s.c = this.vec(g.center);
+    } else if (kind === 'cylinder' || kind === 'capsule') {
+      s.r = this.num(g.diameter) / 2;
+      if ('from' in g) {
+        const a = this.vec(g.from), b = this.vec(g.to), axis = sub(b, a);
+        Object.assign(s, { c: scale(add(a, b), 0.5), R: zTo(axis), length: norm(axis) });
+        if (s.length < 1e-12) throw new Error('from and to are the same point');
+        rotate();
+      } else {
+        Object.assign(s, { R: zTo(axisVec(g.axis ?? 'z', (v) => this.vec(v))), length: this.num(g.length) });
+        rotate();
+        publish();
+        s.c = this.vec(g.center);
+      }
+      if (kind === 'capsule' && s.length < 2 * s.r) throw new Error('capsule length (tip to tip) is shorter than its diameter');
     } else if (kind === 'mesh') {
+      rotate();
       Object.assign(s, { c: this.vec(g.center || [0, 0, 0]), file: g.file });
     }
-    if (d.rotate) s.R = mulMM(euler(this.vec(d.rotate)), s.R);
     return s;
   }
 
@@ -132,14 +349,20 @@ export class LinkResolver {
     };
   }
 
-  /** Anchor: a name from `points`, an inline [x, y, z], or {center_of: shape}. */
+  /** Anchor: a name from `points`, an inline [x, y, z], {center_of: shape} or {sketch_point: "sk.p"}. */
   point(p) {
     if (typeof p === 'string') {
       if (!(p in (this.d.points || {}))) throw new Error(`no point "${p}" in link "${this.name}"`);
       p = this.d.points[p];
     }
+    if (p && typeof p === 'object' && 'sketch_point' in p) {
+      const [k, name, extra] = String(p.sketch_point).split('.');
+      if (!name || extra !== undefined) throw new Error('sketch_point looks like "<sketch>.<point>"');
+      if (!(k in (this.d.sketches || {}))) throw new Error(`no sketch "${k}"`);
+      return this.sketchPoint(k, name).p;
+    }
     if (p && typeof p === 'object' && !Array.isArray(p)) {
-      if (!('center_of' in p)) throw new Error('a point is [x, y, z] or {center_of: shape}');
+      if (!('center_of' in p)) throw new Error('a point is [x, y, z], {center_of: shape} or {sketch_point: "sk.p"}');
       const s = this.shape(p.center_of);
       if (!s || s.error) throw new Error(`center_of: shape "${p.center_of}" missing or broken`);
       return s.c;

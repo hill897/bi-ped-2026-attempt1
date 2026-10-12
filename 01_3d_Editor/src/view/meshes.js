@@ -5,10 +5,11 @@ import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { toWorld } from '../model/resolve.js';
 import { unitInfo } from '../model/ops.js';
+import { drawSketches, drawHover } from './sketchview.js';
 
 export const LINK_COLORS = ['#6f9be0', '#e0a046', '#5cba8e', '#c47ad4', '#e07272', '#55bccd', '#c2b452', '#9a8ae6'];
 export const linkColor = (doc, link) => LINK_COLORS[Math.max(0, Object.keys(doc.links || {}).indexOf(link)) % LINK_COLORS.length];
-export const keyOf = (sel) => (sel ? `${sel.type}:${sel.link ?? ''}:${sel.name ?? ''}` : '');
+export const keyOf = (sel) => (sel ? `${sel.type}:${sel.link ?? ''}:${sel.sketch ?? ''}:${sel.name ?? ''}` : '');
 
 const ACCENT = new THREE.Color('#f0a53a');
 
@@ -65,7 +66,7 @@ function disposeAll(group) {
  * Rebuild the view. Returns {pickables, objects}: meshes the raycaster tests, and
  * key -> object for the gizmo / framing.
  */
-export function buildContent(view, store, ui) {
+export function buildContent(view, store, ui, hooks = {}) {
   const { doc, resolved: r, selection: sel } = store;
   const { content, labels } = view;
   disposeAll(content);
@@ -114,6 +115,9 @@ export function buildContent(view, store, ui) {
       pickables.push(mesh);
       objects.set(key, mesh);
     }
+
+    drawSketches({ group, L, ln, doc, store, ui, labels, pose, pickables, objects, keyOf, hooks });
+    if (ui.hoverRef?.link === ln) drawHover({ group, L, text: ui.hoverRef.text, inch });
 
     // link frame + envelope for the active link
     if (activeLink === ln) {

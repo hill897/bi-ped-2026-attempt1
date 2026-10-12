@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { evalExpr, formatLen, addOffset, exprPlus, refsOf, renameRef, parseField } from '../src/model/expr.js';
+import { evalExpr, formatLen, addOffset, exprPlus, refsOf, renameRef, renameSketchItem, parseField } from '../src/model/expr.js';
 
-const ref = (s, a, f) => ({ 'plate.z_max': 0.75, 'plate.x_max': 16, 'plate.x_mid': 8 })[`${s}.${a}_${f}`] ?? (() => { throw new Error('no ' + s); })();
+const ref = (t) => ({ 'plate.z_max': 0.75, 'plate.x_max': 16, 'plate.x_mid': 8, 'sk.p1.u': 2 })[t] ?? (() => { throw new Error('no ' + t); })();
 
 test('numbers and fractions', () => {
   assert.equal(evalExpr(3), 3);
@@ -23,6 +23,11 @@ test('shape refs', () => {
   assert.throws(() => evalExpr('1 +', ref), /ends early/);
   assert.deepEqual(refsOf('a.x_min + b_2.z_mid').map((r) => r.text), ['a.x_min', 'b_2.z_mid']);
   assert.equal(renameRef('a.x_min + ab.x_max', 'a', 'c'), 'c.x_min + ab.x_max');
+  assert.equal(evalExpr('sk.p1.u * 2 + plate.x_mid', ref), 12);
+  assert.deepEqual(refsOf('sk.p1.u - a.length').map((r) => [r.shape, r.item, r.leaf]), [['sk', 'p1', 'u'], ['a', undefined, 'length']]);
+  assert.equal(renameRef('sk.p1.u + sk.u_min', 'sk', 'top'), 'top.p1.u + top.u_min');
+  assert.equal(renameSketchItem('sk.p1.u + sk.p12.v + a.p1.u', 'sk', 'p1', 'hole'), 'sk.hole.u + sk.p12.v + a.p1.u');
+  assert.throws(() => evalExpr('1.5.x', ref));
 });
 
 test('formatLen', () => {

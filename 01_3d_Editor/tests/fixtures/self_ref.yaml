@@ -1,0 +1,54 @@
+# =============================================================================
+# Self refs assembly spec                                      schema_version: 2
+#
+# Written by the prim assembly editor (01_3d_Editor). Conventions: see
+# 00_Build_Files/assembly_template.yaml. Comments are not kept when the editor
+# saves this file -- keep notes in the `source:` fields instead.
+# =============================================================================
+
+schema_version: 2
+
+units:
+  length: in
+  angle: deg
+
+# -----------------------------------------------------------------------------
+# LINKS
+# -----------------------------------------------------------------------------
+links:
+  body:
+    shapes:
+      box:
+        box: {from: [0, 0, 2], to: [4, 4, 3]}
+
+      cylinder:
+        cylinder: {center: [2, 2, "box.z_min-cylinder.diameter/2"], axis: x, length: 2, diameter: 1}
+
+      stand:
+        capsule: {center: [6, 0, "stand.length / 2"], axis: [0, 1, 1], length: 3, diameter: 1}
+
+      tilted:
+        box: {center: [0, 9, "tilted.z_size / 2"], size: [2, 1, 3]}
+        rotate: [45, 10, 0]
+
+      ball:
+        sphere: {center: [0, 0, "ball.diameter"], diameter: 2}
+
+      egg:
+        ellipsoid: {center: ["egg.x_size", 0, "box.z_max + egg.z_size / 2"], size: [3, 2, 1]}
+        rotate: [0, 30, 0]
+
+# -----------------------------------------------------------------------------
+# JOINTS
+# -----------------------------------------------------------------------------
+joints:
+  body_free:
+    type: free
+    parent: world
+    child: body
+
+# -----------------------------------------------------------------------------
+# SCENE -- world-frame starting poses (free-joint links only)
+# -----------------------------------------------------------------------------
+scene:
+  ground_plane: true

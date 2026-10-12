@@ -26,8 +26,14 @@
 #                arithmetic ...... + - * / and parentheses
 #                shape refs ...... <shape>.<axis>_<face>
 #                                  axis = x | y | z
-#                                  face = min | mid | max
-#                                  Refers to a shape in the SAME link.
+#                                  face = min | mid | max | size (envelope extent)
+#                                  <shape>.diameter, <shape>.length
+#                                  (sphere / cylinder / capsule)
+#                sketch refs ..... <sketch>.<u|v>_<min|mid|max>   face edges
+#                                  <sketch>.<point>.<x|y|z>       link frame
+#                                  <sketch>.<point>.<u|v>         in the sketch
+#                                  <sketch>.<line>.<length|angle>
+#                                  All refs point into the SAME link.
 #              e.g.  ["flat_base.x_max - 3/4", "8-5/8", "flat_base.z_max"]
 #              Prefer a reference over a typed number whenever the drawing
 #              says "flush with", "centered on", or "sitting on". A reference
@@ -85,7 +91,26 @@
 #              A point is either:
 #                <name>: [x, y, z]              inline, expressions allowed
 #                <name>: {center_of: <shape>}   bound to a shape's center
+#                <name>: {sketch_point: <sketch>.<point>}   on a sketch point
 #              Prefer center_of when the datum coincides with real geometry.
+#
+# sketches ... Optional, per link: reference points / lines drawn on a flat
+#              face or a link plane, dimensioned like a drawing.
+#                <sketch>:
+#                  shape: <shape>   face: +x | -x | +y | -y | +z | -z
+#                      (the shape's OWN axes; boxes: any face, cylinders: ±z)
+#                  -- or --
+#                  plane: xy | xz | yz   at: <coord on the 3rd axis>
+#                  points:
+#                    <p>: [u, v]                       expressions allowed
+#                    <p>: {from: <p>, angle: deg, dist: len}   polar
+#                    <p>: {line: <l>, along: len, offset: len} + = left
+#                  lines:
+#                    <l>: {from: <p>, to: <p>}
+#              Sketch origin = face center (plane: link origin, shifted by
+#              `at`). u x v = outward normal; on vertical faces v is up (+z).
+#              Face sketches: u, v follow FACE_UV in the loader. Sketch names
+#              share the namespace of the link's shape names.
 #
 # check ...... Optional per-link verification. `bbox` is the overall envelope
 #              as dimensioned on the drawing; the loader computes the true
@@ -158,6 +183,20 @@ links:
 #   rod:        {capsule: {from: [0, 0, 0], to: [0, 6, 0], diameter: "1/4"}}
 #   ball:       {sphere: {center: [0, 0, 0], diameter: 3}, material: rubber}
 #   egg:        {ellipsoid: {center: [0, 0, 0], size: [3, 2, 2]}}
+#   on_hole:    {cylinder: {from: ["top.h1.x", "top.h1.y", "top.h1.z"],
+#                           to:   ["top.h1.x", "top.h1.y", "top.h1.z + 2"],
+#                           diameter: "pin.diameter"}}
+#
+# --- sketch cheat-sheet (under a link, next to shapes / points) -------------
+#   sketches:
+#     top:
+#       shape: plate
+#       face: "+z"
+#       points:
+#         h1: ["top.u_min + 1-1/2", "top.v_max - 3/4"]
+#         h2: ["top.h1.u + 4", "top.h1.v"]
+#       lines:
+#         rail: {from: h1, to: h2}
 #   cad:        {mesh: {file: Part.STL, file_units: mm}, cfg: {density: 1000}}
 #   twin:       {mirror: <shape_name>, plane: {y: "3/8"}}
 #   visual:     {..., cfg: {has_shape_collision: false}}

@@ -1,7 +1,8 @@
 // Right-hand panel: edit whatever is selected.
 
-import { store, uniqueName, topNames, renameShape, renamePoint, renameLink, renameKey, dependents, deleteLink, JOINT_TYPES, LENGTH_UNITS, FORCE_UNITS } from '../model/doc.js';
-import { kindOf } from '../model/resolve.js';
+import { store, uniqueName, topNames, renameShape, renamePoint, renameLink, renameKey, renameSketch, renameSketchItemDoc, dependents, deleteLink, JOINT_TYPES, LENGTH_UNITS, FORCE_UNITS } from '../model/doc.js';
+import { kindOf, FACES } from '../model/resolve.js';
+import { linkItemNames, toCartesian, dimToLine, lineToPolar } from '../model/sketch.js';
 import { showLen, formatLen, formatAngle, refsOf, evalExpr } from '../model/expr.js';
 import { eulerOf } from '../model/math3.js';
 import {
@@ -41,9 +42,9 @@ function axisField(value, onCommit, key) {
   return isVec ? el('div', {}, s, vecField(value, onCommit, `${key}.v`)) : s;
 }
 
-function optionalVec(label, value, onCommit, key, note) {
+function optionalVec(label, value, onCommit, key, note, opts = {}) {
   if (value === undefined) return row(label, line(btn(`+ add ${label}`, () => onCommit([0, 0, 0]))), note && el('div', { class: 'note', text: note }));
-  return row(label, vecField(value, onCommit, key), line(btn('remove', () => onCommit(undefined), { class: 'danger' })));
+  return row(label, vecField(value, onCommit, key, opts), line(btn('remove', () => onCommit(undefined), { class: 'danger' })));
 }
 
 // =====================================================================================
@@ -58,7 +59,7 @@ function shapePanel({ link, name }) {
 
   out.push(row('Name', textField(name, (n) => {
     n = n.trim();
-    if (!checkName(n, Object.keys(doc.links[link].shapes), 'Shape')) return;
+    if (!checkName(n, linkItemNames(doc.links[link]), 'Shape')) return;
     if (tryEdit((d) => renameShape(d, link, name, n))) store.select({ type: 'shape', link, name: n });
   }, 'name')));
   out.push(row('Link', selectField(Object.keys(doc.links), link, (to) => moveShapeToLink(link, name, to), 'link')));
@@ -70,11 +71,11 @@ function shapePanel({ link, name }) {
   const ref = L.ref;
   const g = def[kind] || {};
   const vec = (label, field) => row(label, vecField(g[field], (v) => set((sd) => { sd[kind][field] = v; }), `g.${field}`, {
-    ref, refOptions: (i) => refOptions(link, name, i),
+    ref, link, refOptions: (i) => refOptions(link, name, i),
     onLink: (i, r) => set((sd) => { sd[kind][field][i] = linkValue(sd[kind][field][i], r, ref); }),
   }));
   const num = (label, field) => row(label, exprField(g[field], (v) => set((sd) => { sd[kind][field] = v; }), `g.${field}`, {
-    ref, refOptions: refOptions(link, name), onLink: (r) => set((sd) => { sd[kind][field] = linkValue(sd[kind][field], r, ref); }),
+    ref, link, refOptions: refOptions(link, name), onLink: (r) => set((sd) => { sd[kind][field] = linkValue(sd[kind][field], r, ref); }),
   }));
   const needsGood = (fn) => (s.error ? status('fix the shape first', 'err') : fn());
 
@@ -108,7 +109,7 @@ function shapePanel({ link, name }) {
       row('Source', selectField(Object.keys(doc.links[link].shapes).filter((n) => n !== name), def.mirror, (v) => set((sd) => { sd.mirror = v; }), 'm.src')),
       row('Plane axis', selectField(['x', 'y', 'z'], pAxis, (a) => set((sd) => { sd.plane = { [a]: pVal }; }), 'm.axis')),
       row('Plane at', exprField(pVal, (v) => set((sd) => { sd.plane = { [pAxis]: v }; }), 'm.at', {
-        ref, refOptions: refOptions(link, name, 'xyz'.indexOf(pAxis)), onLink: (r) => set((sd) => { sd.plane = { [pAxis]: linkValue(pVal, r, ref) }; }),
+        ref, link, refOptions: refOptions(link, name, 'xyz'.indexOf(pAxis)), onLink: (r) => set((sd) => { sd.plane = { [pAxis]: linkValue(pVal, r, ref) }; }),
       })),
       el('div', { class: 'note', text: 'A mirror copies its source across the plane. Move / resize the source; the twin follows.' }),
     );
@@ -119,7 +120,7 @@ function shapePanel({ link, name }) {
     geo.append(lockedBox && def.rotate === undefined
       ? row('Rotate', el('div', { class: 'note', text: 'from/to and min/size boxes can\'t rotate -- switch Form to center + size, or just use the rotate gizmo (E), which converts it.' }))
       : optionalVec('Rotate', def.rotate, (v) => set((sd) => { if (v === undefined) delete sd.rotate; else sd.rotate = v; }), 'rot',
-        kind === 'cylinder' || kind === 'capsule' ? 'Usually not needed: set the axis instead.' : 'Degrees, extrinsic X then Y then Z, about the shape center.'));
+        kind === 'cylinder' || kind === 'capsule' ? 'Usually not needed: set the axis instead.' : 'Degrees, extrinsic X then Y then Z, about the shape center.', { ref, link }));
   }
 
   // material / cfg
@@ -142,6 +143,7 @@ function shapePanel({ link, name }) {
   const deps = dependents(doc, link, name);
   out.push(section('Actions', el('div', { class: 'actions' },
     btn('Align… (A)', () => hooks.startTool('align1'), { title: 'Click a face of this shape, then a face of another shape' }),
+    ['box', 'cylinder'].includes(s.kind) ? btn('Sketch on a face… (K)', () => hooks.startTool('sketchFace'), { title: 'Click a flat face to draw on it' }) : null,
     btn('Duplicate (Ctrl+D)', () => duplicateShape(link, name)),
     btn('Mirror twin', () => mirrorTwin(link, name)),
     btn('Add center point', () => {
@@ -164,22 +166,27 @@ function shapePanel({ link, name }) {
 function pointPanel({ link, name }) {
   const doc = store.doc, p = doc.links[link].points[name], L = store.resolved.links[link], rp = L.points[name];
   const set = (v) => tryEdit((d) => { d.links[link].points[name] = v; });
-  const isCenter = p && typeof p === 'object' && !Array.isArray(p);
+  const isSketch = p && typeof p === 'object' && 'sketch_point' in p;
+  const isCenter = p && typeof p === 'object' && !Array.isArray(p) && !isSketch;
   const out = [el('div', { class: 'ins-title' }, '● ', name, el('span', { class: 'kind', text: `point on ${link}` }))];
   out.push(row('Name', textField(name, (n) => {
     n = n.trim();
     if (!checkName(n, Object.keys(doc.links[link].points), 'Point')) return;
     if (tryEdit((d) => renamePoint(d, link, name, n))) store.select({ type: 'point', link, name: n });
   }, 'name')));
-  out.push(row('Kind', selectField([['xyz', 'x, y, z'], ['center', 'center of a shape']], isCenter ? 'center' : 'xyz', (k) => {
+  const skPts = Object.entries(doc.links[link].sketches || {}).flatMap(([k, K]) => Object.keys(K?.points || {}).map((n) => `${k}.${n}`));
+  out.push(row('Kind', selectField([['xyz', 'x, y, z'], ['center', 'center of a shape'], ['sketch', 'a sketch point']], isSketch ? 'sketch' : isCenter ? 'center' : 'xyz', (k) => {
+    if (k === 'sketch') { if (!skPts.length) return status('no sketch points in this link yet', 'err'); set({ sketch_point: skPts[0] }); return; }
     if (k === 'center') set({ center_of: Object.keys(doc.links[link].shapes)[0] });
     else set(rp?.p ? rp.p.map(formatLen) : [0, 0, 0]);
   }, 'kind')));
-  if (isCenter) {
+  if (isSketch) {
+    out.push(row('Sketch point', selectField(skPts, p.sketch_point, (v) => set({ sketch_point: v }), 'skp')));
+  } else if (isCenter) {
     out.push(row('Shape', selectField(Object.keys(doc.links[link].shapes), p.center_of, (v) => set({ center_of: v }), 'co')));
   } else {
     out.push(row('Position', vecField(p, set, 'pos', {
-      ref: L.ref, refOptions: (i) => refOptions(link, null, i), onLink: (i, r) => { const v = [...p]; v[i] = linkValue(v[i], r, L.ref); set(v); },
+      ref: L.ref, link, refOptions: (i) => refOptions(link, null, i), onLink: (i, r) => { const v = [...p]; v[i] = linkValue(v[i], r, L.ref); set(v); },
     })));
   }
   if (rp?.error) out.push(el('div', { class: 'note', style: 'color:var(--err)', text: rp.error }));
@@ -257,8 +264,8 @@ function linkPanel({ name }) {
   } else {
     const bb = d.check.bbox || {};
     chk.append(
-      row('From', vecField(bb.from, (v) => setL((l) => { l.check.bbox.from = v; }), 'chk.from', { ref: L.ref })),
-      row('To', vecField(bb.to, (v) => setL((l) => { l.check.bbox.to = v; }), 'chk.to', { ref: L.ref })),
+      row('From', vecField(bb.from, (v) => setL((l) => { l.check.bbox.from = v; }), 'chk.from', { ref: L.ref, link: name })),
+      row('To', vecField(bb.to, (v) => setL((l) => { l.check.bbox.to = v; }), 'chk.to', { ref: L.ref, link: name })),
       row('Ignore', el('div', { class: 'checks' }, ...Object.keys(d.shapes || {}).map((sn) => checkField((d.check.ignore || []).includes(sn), (on) => setL((l) => {
         const ig = new Set(l.check.ignore || []);
         if (on) ig.add(sn); else ig.delete(sn);
@@ -272,6 +279,9 @@ function linkPanel({ name }) {
 
   out.push(section('Actions', el('div', { class: 'actions' },
     btn('Frame (F)', () => hooks.frameSelection()),
+    btn('Sketch on XY', () => hooks.sketchOnPlane(name, 'xy')),
+    btn('Sketch on XZ', () => hooks.sketchOnPlane(name, 'xz')),
+    btn('Sketch on YZ', () => hooks.sketchOnPlane(name, 'yz')),
     btn('Delete link', () => {
       if (!confirm(`Delete link "${name}", its shapes, and joints / bands that use it?`)) return;
       if (tryEdit((dd) => deleteLink(dd, name))) store.select(null);
@@ -293,7 +303,7 @@ function anchorField(link, value, onCommit, key) {
     else if (v === '#inline') onCommit([0, 0, 0]);
     else onCommit(v);
   }, key);
-  if (mode === '#inline') return el('div', {}, s, vecField(value, onCommit, `${key}.v`, { ref: store.resolved.links[link].ref }));
+  if (mode === '#inline') return el('div', {}, s, vecField(value, onCommit, `${key}.v`, { ref: store.resolved.links[link].ref, link }));
   return s;
 }
 
@@ -446,6 +456,7 @@ function emptyPanel() {
     el('div', { class: 'keys' },
       el('kbd', { text: 'W / E / R' }), 'move / rotate / size gizmo',
       el('kbd', { text: 'A' }), 'align a face to another shape (refs)',
+      el('kbd', { text: 'K' }), 'sketch on a face (then P / L / D, Esc = done)',
       el('kbd', { text: 'P' }), 'add a point (click a surface)',
       el('kbd', { text: 'B' }), 'add a band (click two points)',
       el('kbd', { text: 'F' }), 'frame selection (or everything)',
@@ -459,6 +470,170 @@ function emptyPanel() {
 }
 
 // =====================================================================================
+// SKETCHES
+// =====================================================================================
+const dirName = (v) => {
+  const i = [0, 1, 2].reduce((b, k) => (Math.abs(v[k]) > Math.abs(v[b]) ? k : b), 0);
+  return Math.abs(Math.abs(v[i]) - 1) < 1e-6 ? `${v[i] < 0 ? '-' : '+'}${'xyz'[i]}` : `[${v.map((x) => +x.toFixed(3)).join(', ')}]`;
+};
+
+function sketchPanel({ link, name }) {
+  const doc = store.doc, def = doc.links[link].sketches[name], L = store.resolved.links[link], K = L.sketches[name] || {};
+  const set = (fn) => tryEdit((d) => fn(d.links[link].sketches[name]));
+  const editing = ui.sketch?.link === link && ui.sketch.name === name;
+  const out = [el('div', { class: 'ins-title' }, '✎ ', name, el('span', { class: 'kind', text: `sketch in ${link}` }))];
+  out.push(row('Name', textField(name, (n) => {
+    n = n.trim();
+    if (!checkName(n, linkItemNames(doc.links[link]), 'Sketch')) return;
+    if (tryEdit((d) => renameSketch(d, link, name, n))) {
+      if (editing) ui.set({ sketch: { link, name: n } });
+      store.select({ type: 'sketch', link, name: n });
+    }
+  }, 'name')));
+  if (K.error) out.push(el('div', { class: 'note', style: 'color:var(--err)', text: `⚠ ${K.error}` }));
+
+  const onFace = def.shape !== undefined;
+  const placement = section('Drawn on');
+  out.push(placement);
+  placement.append(row('On', selectField([['face', 'a shape face'], ['plane', 'a link plane']], onFace ? 'face' : 'plane', (v) => set((k) => {
+    for (const key of ['shape', 'face', 'plane', 'at']) delete k[key];
+    if (v === 'face') { k.shape = Object.keys(doc.links[link].shapes)[0]; k.face = '+z'; } else { k.plane = 'xy'; k.at = 0; }
+  }), 'on')));
+  if (onFace) {
+    const flat = Object.entries(doc.links[link].shapes).filter(([, sd]) => ['box', 'cylinder', 'mirror'].includes(kindOf(sd))).map(([n]) => n);
+    placement.append(
+      row('Shape', selectField(flat, def.shape, (v) => set((k) => { k.shape = v; }), 'k.shape')),
+      row('Face', selectField(FACES, def.face, (v) => set((k) => { k.face = v; }), 'k.face')),
+    );
+  } else {
+    placement.append(
+      row('Plane', selectField([['xy', 'XY'], ['xz', 'XZ'], ['yz', 'YZ']], def.plane, (v) => set((k) => { k.plane = v; }), 'k.plane')),
+      row('At', exprField(def.at ?? 0, (v) => set((k) => { k.at = v ?? 0; }), 'k.at', { ref: L.ref, link, placeholder: '0' }),
+        el('div', { class: 'note', text: `${{ xy: 'z', xz: 'y', yz: 'x' }[def.plane]} of the plane, in the link frame` })),
+    );
+  }
+  if (!K.error && K.U) {
+    placement.append(el('div', { class: 'note', text: `u → link ${dirName(K.U)},  v ↑ link ${dirName(K.V)}${K.ext ? `,  face ${showLen(K.ext.u[1] - K.ext.u[0])} × ${showLen(K.ext.v[1] - K.ext.v[0])}` : ''}` }));
+  }
+
+  out.push(section(editing ? 'Editing' : 'Edit', el('div', { class: 'actions' },
+    editing
+      ? [btn('Point (P)', () => hooks.startTool('sk-point')), btn('Line (L)', () => hooks.startTool('sk-line')), btn('Dimension (D)', () => hooks.startTool('sk-dim1')), btn('Finish (Esc)', () => hooks.exitSketch())]
+      : [btn('Edit sketch', () => hooks.enterSketch(link, name))],
+  )));
+
+  const items = section('Contents');
+  out.push(items);
+  for (const [pn, P] of Object.entries(K.points || {})) {
+    items.append(el('div', { class: 'item', onclick: () => store.select({ type: 'skpoint', link, sketch: name, name: pn }) },
+      el('span', { class: 'ico', text: '·' }), pn, el('span', { class: 'tag', text: P.error ? '⚠' : `u ${showLen(P.u)}  v ${showLen(P.v)}` })));
+  }
+  for (const [n, l] of Object.entries(K.lines || {})) {
+    items.append(el('div', { class: 'item', onclick: () => store.select({ type: 'skline', link, sketch: name, name: n }) },
+      el('span', { class: 'ico', text: '╱' }), n, el('span', { class: 'tag', text: l.error ? '⚠' : `${showLen(l.length)} @ ${showLen(l.angle)}°` })));
+  }
+  if (!Object.keys(def.points || {}).length) items.append(el('div', { class: 'note', text: 'Empty. Edit the sketch, then P to place points, L for lines, D to dimension them.' }));
+
+  const deps = dependents(doc, link, name);
+  out.push(section('Actions', el('div', { class: 'actions' },
+    btn('Delete sketch', () => {
+      if (deps.length && !confirm(`${deps.join(', ')} use this sketch and will break. Delete anyway?`)) return;
+      if (editing) hooks.exitSketch();
+      if (tryEdit((d) => { delete d.links[link].sketches[name]; })) store.select({ type: 'link', name: link });
+    }, { class: 'danger' })), deps.length ? el('div', { class: 'note', text: `Used by: ${deps.join(', ')}` }) : null));
+  return out;
+}
+
+function skpointPanel({ link, sketch, name }) {
+  const doc = store.doc, Kd = doc.links[link].sketches[sketch], def = Kd.points[name];
+  const L = store.resolved.links[link], K = L.sketches[sketch] || { points: {}, lines: {} }, P = K.points[name] || {};
+  const set = (v) => tryEdit((d) => { d.links[link].sketches[sketch].points[name] = v; });
+  const form = Array.isArray(def) ? 'uv' : def?.from !== undefined ? 'polar' : 'line';
+  const others = Object.keys(Kd.points).filter((n) => n !== name);
+  const out = [el('div', { class: 'ins-title' }, '· ', name, el('span', { class: 'kind', text: `point in sketch ${sketch}` }))];
+  out.push(row('Name', textField(name, (n) => {
+    n = n.trim();
+    if (!checkName(n, [...Object.keys(Kd.points), ...Object.keys(Kd.lines || {})], 'Point')) return;
+    if (tryEdit((d) => renameSketchItemDoc(d, link, sketch, 'points', name, n))) store.select({ type: 'skpoint', link, sketch, name: n });
+  }, 'name')));
+  out.push(row('Placed by', selectField([['uv', 'u, v'], ['polar', 'angle + distance from a point'], ['line', 'along a line + offset']], form, (f) => {
+    if (P.error) return status('fix the point first', 'err');
+    if (f === 'uv') set(toCartesian(P.u, P.v));
+    else if (f === 'polar') {
+      const a = others.find((n) => !K.points[n]?.error);
+      if (!a) return status('needs another point to measure from', 'err');
+      const A = K.points[a];
+      set({ from: a, angle: formatAngle(Math.atan2(P.v - A.v, P.u - A.u) * 180 / Math.PI), dist: formatLen(Math.hypot(P.u - A.u, P.v - A.v)) });
+    } else {
+      const ln = Object.keys(K.lines).find((n) => !K.lines[n].error && Kd.lines[n].from !== name && Kd.lines[n].to !== name);
+      if (!ln) return status('needs a line that doesn\'t end at this point', 'err');
+      set(dimToLine(ln, K.lines[ln], P.u, P.v));
+    }
+  }, 'form')));
+  const f = (label, key, opts = {}) => row(label, exprField(def[key], (v) => set({ ...def, [key]: v }), `sp.${key}`, { ref: L.ref, link, ...opts }));
+  if (form === 'uv') {
+    out.push(row('u, v', vecField(def, set, 'sp.uv', { n: 2, ref: L.ref, link }),
+      el('div', { class: 'note', text: 'Click a value in References to measure from it, or use the Dimension tool (D).' })));
+  } else if (form === 'polar') {
+    out.push(row('From', selectField(others, def.from, (v) => set({ ...def, from: v }), 'sp.from')), f('Angle (deg)', 'angle'), f('Distance', 'dist'));
+  } else {
+    out.push(row('Line', selectField(Object.keys(Kd.lines || {}), def.line, (v) => set({ ...def, line: v }), 'sp.line')), f('Along', 'along'), f('Offset', 'offset', { placeholder: '0' }),
+      el('div', { class: 'note', text: 'Along: from the line\'s start toward its end. Offset: square off the line, + to its left.' }));
+  }
+  if (P.error) out.push(el('div', { class: 'note', style: 'color:var(--err)', text: P.error }));
+  else {
+    const W = store.resolved.poses[link];
+    const w = W.p.map((x, i) => x + W.R[i][0] * P.p[0] + W.R[i][1] * P.p[1] + W.R[i][2] * P.p[2]);
+    out.push(section('Resolved', el('div', { class: 'readout' }, `u, v  [${showLen(P.u)}, ${showLen(P.v)}]`, el('br'), `link  ${fmtVec(P.p)}`, el('br'), `world ${fmtVec(w)}`)));
+  }
+  const usedAsPoint = Object.entries(doc.links[link].points || {}).find(([, p]) => p?.sketch_point === `${sketch}.${name}`);
+  out.push(section('Actions', el('div', { class: 'actions' },
+    usedAsPoint
+      ? btn(`Link point: ${usedAsPoint[0]}`, () => store.select({ type: 'point', link, name: usedAsPoint[0] }))
+      : btn('Make link point', () => {
+        const n = uniqueName(name, Object.keys(doc.links[link].points || {}));
+        if (tryEdit((d) => { d.links[link].points ||= {}; d.links[link].points[n] = { sketch_point: `${sketch}.${name}` }; })) {
+          status(`link point "${n}" follows ${sketch}.${name} -- use it as a joint anchor or band hook`, 'ok');
+        }
+      }, { title: 'A link point on this sketch point, for joint anchors and band hooks' }),
+    btn('Delete', () => {
+      const lines = Object.entries(Kd.lines || {}).filter(([, l]) => l.from === name || l.to === name).map(([n]) => n);
+      if (lines.length && !confirm(`Lines ${lines.join(', ')} end here and will be deleted too. Continue?`)) return;
+      if (tryEdit((d) => {
+        const k = d.links[link].sketches[sketch];
+        delete k.points[name];
+        for (const n of lines) delete k.lines[n];
+      })) store.select({ type: 'sketch', link, name: sketch });
+    }, { class: 'danger' }))));
+  return out;
+}
+
+function sklinePanel({ link, sketch, name }) {
+  const doc = store.doc, Kd = doc.links[link].sketches[sketch], def = Kd.lines[name];
+  const L = store.resolved.links[link], l = L.sketches[sketch]?.lines?.[name] || {};
+  const set = (fn) => tryEdit((d) => fn(d.links[link].sketches[sketch].lines[name]));
+  const pts = Object.keys(Kd.points || {});
+  const out = [el('div', { class: 'ins-title' }, '╱ ', name, el('span', { class: 'kind', text: `line in sketch ${sketch}` }))];
+  out.push(row('Name', textField(name, (n) => {
+    n = n.trim();
+    if (!checkName(n, [...pts, ...Object.keys(Kd.lines)], 'Line')) return;
+    if (tryEdit((d) => renameSketchItemDoc(d, link, sketch, 'lines', name, n))) store.select({ type: 'skline', link, sketch, name: n });
+  }, 'name')));
+  out.push(row('From', selectField(pts, def.from, (v) => set((x) => { x.from = v; }), 'sl.from')), row('To', selectField(pts, def.to, (v) => set((x) => { x.to = v; }), 'sl.to')));
+  if (l.error) out.push(el('div', { class: 'note', style: 'color:var(--err)', text: l.error }));
+  else out.push(section('Resolved', el('div', { class: 'readout', text: `length ${showLen(l.length)}   angle ${showLen(l.angle)}°` })));
+  out.push(section('Actions', el('div', { class: 'actions' },
+    btn('Dimension length + angle', () => {
+      if (l.error) return;
+      if (tryEdit((d) => Object.assign(d.links[link].sketches[sketch], lineToPolar(d.links[link].sketches[sketch], name, l)))) {
+        store.select({ type: 'skpoint', link, sketch, name: def.to });
+      }
+    }, { title: `Re-place ${def.to} by angle + distance from ${def.from}` }),
+    btn('Delete line', () => { if (tryEdit((d) => { delete d.links[link].sketches[sketch].lines[name]; })) store.select({ type: 'sketch', link, name: sketch }); }, { class: 'danger' }))));
+  return out;
+}
+
+// =====================================================================================
 export function setupInspector(container) {
   let queued = false;
   const render = () => {
@@ -469,6 +644,9 @@ export function setupInspector(container) {
         switch (sel?.type) {
           case 'shape': return shapePanel(sel);
           case 'point': return pointPanel(sel);
+          case 'sketch': return sketchPanel(sel);
+          case 'skpoint': return skpointPanel(sel);
+          case 'skline': return sklinePanel(sel);
           case 'link': return linkPanel(sel);
           case 'joint': return jointPanel(sel);
           case 'band': return bandPanel(sel);
@@ -488,5 +666,6 @@ export function setupInspector(container) {
     if (!queued) { queued = true; requestAnimationFrame(render); }
   };
   store.subscribe(schedule);
+  ui.subscribe(() => schedule('ui')); // sketch mode on / off changes the sketch panel
   render();
 }

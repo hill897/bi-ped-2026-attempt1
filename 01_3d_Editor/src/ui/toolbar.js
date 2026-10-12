@@ -23,7 +23,17 @@ export function setupToolbar(container) {
       ...[0, 5, 15, 45, 90].map((d) => el('option', { value: d, text: d ? `${d}°` : 'off', selected: d === ui.rotSnap })));
     rotSel.addEventListener('change', () => ui.set({ rotSnap: +rotSel.value }));
 
+    const sk = ui.sketch;
+    const sketchGroup = sk
+      ? el('div', { class: 'group sketching' },
+        el('span', { class: 'file' }, '✎ ', el('b', { text: sk.name })),
+        tb('Point', () => hooks.startTool('sk-point'), { key: 'P', on: ui.tool === 'sk-point' }),
+        tb('Line', () => hooks.startTool('sk-line'), { key: 'L', on: ui.tool === 'sk-line' }),
+        tb('Dimension', () => hooks.startTool('sk-dim1'), { key: 'D', on: ui.tool.startsWith('sk-dim') }),
+        tb('Finish', () => hooks.exitSketch(), { key: 'Esc' }))
+      : null;
     return [
+      sketchGroup,
       el('div', { class: 'group' },
         tb('New', newFile), tb('Open…', openDialog, { title: 'Open a YAML from 00_Build_Files' }),
         tb('Import…', importFile, { title: 'Read a YAML from anywhere (e.g. another project); Save writes it into 00_Build_Files' }),
@@ -33,6 +43,7 @@ export function setupToolbar(container) {
         tb('+ Link', addLink),
         ...['box', 'sphere', 'cylinder', 'capsule', 'ellipsoid'].map((k) => tb(k[0].toUpperCase() + k.slice(1), () => addShape(k), { title: `Add a ${k} to the selected link` }))),
       el('div', { class: 'group' },
+        tb('Sketch', () => hooks.startTool('sketchFace'), { key: 'K', on: ui.tool === 'sketchFace', title: 'Click a flat face to draw on it (or use Sketch on XY / XZ / YZ on a link)' }),
         tb('Point', () => hooks.startTool('point'), { key: 'P', on: ui.tool === 'point', title: 'Click a shape surface to add a datum point' }),
         tb('Joint', newJointDialog, { title: 'Connect two links' }),
         tb('Band', () => hooks.startTool('band1'), { key: 'B', on: ui.tool.startsWith('band'), title: 'Click two points to add a rubber band / rope' })),
@@ -45,6 +56,7 @@ export function setupToolbar(container) {
       el('div', { class: 'group' },
         tb('X-ray', () => ui.set({ xray: !ui.xray }), { on: ui.xray }),
         tb('Labels', () => ui.set({ labels: !ui.labels }), { on: ui.labels }),
+        tb('Refs', () => ui.set({ showRefs: !ui.showRefs }), { on: ui.showRefs, title: 'Show / hide the References panel' }),
         tb('Frame', () => hooks.frameSelection(), { key: 'F' })),
       el('div', { class: 'group' },
         tb('↶', () => store.undo(), { title: 'Undo (Ctrl+Z)', disabled: !store.undoStack.length }),

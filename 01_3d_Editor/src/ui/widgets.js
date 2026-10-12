@@ -44,9 +44,13 @@ export function textField(value, onCommit, key, placeholder = '') {
  * Number / expression input with its evaluated value underneath.
  * opts.ref = shape-ref lookup for this link; opts.refOptions = ["plate.z_max", ...]
  * for the 🔗 menu; opts.onLink(refText) is called when one is chosen.
+ * opts.link = the link whose refs this field may use (the References panel inserts into it).
  */
 export function exprField(value, onCommit, key, opts = {}) {
-  const input = el('input', { type: 'text', value: fieldText(value), 'data-key': key, placeholder: opts.placeholder || '' });
+  const input = el('input', {
+    type: 'text', value: fieldText(value), 'data-key': key, placeholder: opts.placeholder || '',
+    'data-expr': '1', 'data-link': opts.link,
+  });
   const val = el('div', { class: 'val' });
   const shown = el('span');
   val.append(shown);
@@ -73,20 +77,27 @@ export function exprField(value, onCommit, key, opts = {}) {
   return el('div', { class: 'f' }, input, val);
 }
 
-/** [x, y, z] of expression fields. opts.refOptions(axisIndex) -> list, opts.onLink(i, refText). */
+/**
+ * [x, y, z] (or [u, v] with opts.n = 2) of expression fields.
+ * opts.refOptions(axisIndex) -> list, opts.onLink(i, refText), opts.link as for exprField.
+ */
 export function vecField(arr, onCommit, key, opts = {}) {
-  const v = Array.isArray(arr) ? arr : [0, 0, 0];
+  const n = opts.n || 3;
+  const v = Array.isArray(arr) ? arr : Array(n).fill(0);
   // expressions get one full-width row per axis; short numbers sit side by side
   const tall = v.some((x) => typeof x === 'string' && x.length > 7);
-  return el('div', { class: tall ? 'vec tall' : 'vec' }, ...[0, 1, 2].map((i) => exprField(v[i], (x) => {
+  const wrap = el('div', { class: `vec${tall ? ' tall' : ''}${n === 2 ? ' uv' : ''}` }, ...[...Array(n).keys()].map((i) => exprField(v[i], (x) => {
     const next = [...v];
     next[i] = x;
     onCommit(next);
   }, `${key}.${i}`, {
     ref: opts.ref,
+    link: opts.link,
     refOptions: opts.refOptions?.(i),
     onLink: opts.onLink && ((r) => opts.onLink(i, r)),
   })));
+  wrap.vecSet = (all) => onCommit(all); // the References panel's "xyz" chip fills all three at once
+  return wrap;
 }
 
 export function selectField(options, value, onChange, key) {
@@ -152,7 +163,7 @@ export function rerender(container, build) {
   const key = a && container.contains(a) ? a.dataset?.key : null;
   const caret = key && a.selectionStart !== undefined ? [a.selectionStart, a.selectionEnd] : null;
   const scroll = container.scrollTop;
-  container.replaceChildren(...[].concat(build()));
+  container.replaceChildren(...[].concat(build()).filter((x) => x !== null && x !== undefined && x !== false));
   container.scrollTop = scroll;
   if (key) {
     const n = container.querySelector(`[data-key="${CSS.escape(key)}"]`);

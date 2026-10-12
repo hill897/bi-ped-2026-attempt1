@@ -46,7 +46,8 @@ function flow(v) {
 // --- key order -------------------------------------------------------------------
 const ORDER = {
   top: ['schema_version', 'units', 'defaults', 'materials', 'links', 'joints', 'bands', 'scene'],
-  link: ['source', 'shapes', 'points', 'check'],
+  link: ['source', 'shapes', 'sketches', 'points', 'check'],
+  sketch: ['shape', 'face', 'plane', 'at', 'points', 'lines'],
   shape: ['box', 'sphere', 'cylinder', 'capsule', 'ellipsoid', 'mesh', 'mirror', 'plane', 'rotate', 'material', 'cfg'],
   geom: ['from', 'to', 'min', 'center', 'axis', 'length', 'size', 'diameter', 'file', 'file_units'],
   joint: ['type', 'parent', 'child', 'anchor_parent', 'anchor_child', 'axis', 'child_rotate', 'start'],
@@ -71,6 +72,7 @@ function orderFor(path) {
     if (d === 4 && s2 === 'shapes') return ORDER.shape;
     if (d === 5 && s2 === 'shapes' && s4 !== 'cfg') return ORDER.geom;
     if (d === 3 && s2 === 'check') return ORDER.check;
+    if (d === 4 && s2 === 'sketches') return ORDER.sketch;
     if (d === 4 && s2 === 'check') return ORDER.box2;
   }
   if (s0 === 'joints' && d === 2) return ORDER.joint;
@@ -84,8 +86,9 @@ function forceBlock(path) {
   const d = path.length, [s0, , s2] = path;
   if (d <= 1) return true;
   if (d === 2) return ['links', 'joints', 'bands', 'scene'].includes(s0);
-  if (d === 3) return s0 === 'links' && (s2 === 'shapes' || s2 === 'points');
-  if (d === 4) return s0 === 'links' && s2 === 'shapes';
+  if (d === 3) return s0 === 'links' && ['shapes', 'points', 'sketches'].includes(s2);
+  if (d === 4) return s0 === 'links' && (s2 === 'shapes' || s2 === 'sketches');
+  if (d === 5) return s0 === 'links' && s2 === 'sketches';
   return false;
 }
 
@@ -94,7 +97,7 @@ function spaced(path) {
   const d = path.length, [s0, , s2] = path;
   if (d === 1) return ['links', 'joints', 'bands'].includes(s0);
   if (d === 2) return s0 === 'links';
-  if (d === 3) return s0 === 'links' && s2 === 'shapes';
+  if (d === 3) return s0 === 'links' && (s2 === 'shapes' || s2 === 'sketches');
   return false;
 }
 

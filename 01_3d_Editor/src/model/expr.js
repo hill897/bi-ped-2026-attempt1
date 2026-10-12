@@ -1,10 +1,16 @@
 // Numbers and expressions, exactly as the Python loader reads them:
 //   3   "3/4"   "12-5/8"   "-5/16"   "flat_base.x_max - 3/4"   "(a.x_min + a.x_max) / 2"
+// References (all within one link; the link resolver decides what they mean):
+//   <shape>.x_min | x_mid | x_max | x_size     (y, z too)  envelope in the link frame
+//   <shape>.diameter | <shape>.length                       sphere / cylinder / capsule
+//   <sketch>.u_min | u_mid | u_max (v too)                  edges of the face it is drawn on
+//   <sketch>.<point>.x | y | z | u | v                      a sketch point
+//   <sketch>.<line>.length | angle                          a sketch line
 // A small recursive-descent parser -- no eval.
 
-const MIXED = /(?<![\w.])(\d+)-(\d+\/\d+)/g;                 // "12-5/8" -> "(12+5/8)"
-const REF_G = /([A-Za-z_]\w*)\.([xyz])_(min|mid|max)/g;      // "flat_base.x_max"
-const TOKEN = /\s*(?:(\d+\.?\d*(?:[eE][-+]?\d+)?|\.\d+(?:[eE][-+]?\d+)?)|([A-Za-z_]\w*\.[xyz]_(?:min|mid|max))|([A-Za-z_][\w.]*)|([-+*/()]))/y;
+const MIXED = /(?<![\w.])(\d+)-(\d+\/\d+)/g;                                       // "12-5/8" -> "(12+5/8)"
+const REF_G = /(?<![\w.])([A-Za-z_]\w*)\.([A-Za-z_]\w*)(?:\.([A-Za-z_]\w*))?/g;    // "a.x_max", "sk.p1.u"
+const TOKEN = /\s*(?:(\d+\.?\d*(?:[eE][-+]?\d+)?|\.\d+(?:[eE][-+]?\d+)?)|([A-Za-z_]\w*(?:\.[A-Za-z_]\w*){1,2})(?![\w.])|([A-Za-z_][\w.]*)|([-+*/()]))/y;
 
 function tokenize(s) {
   const out = [];
@@ -16,13 +22,13 @@ function tokenize(s) {
     if (!m) throw new Error(`can't read "${s.slice(at).trim()}"`);
     if (m[1] !== undefined) out.push({ t: 'num', v: parseFloat(m[1]) });
     else if (m[2] !== undefined) out.push({ t: 'ref', v: m[2] });
-    else if (m[3] !== undefined) throw new Error(`unknown name "${m[3]}" (refs look like shape.x_min)`);
+    else if (m[3] !== undefined) throw new Error(`unknown name "${m[3]}" (refs look like shape.x_min or sketch.point.u)`);
     else out.push({ t: m[4] });
   }
   return out;
 }
 
-/** Plain number or expression string -> number. `ref(shape, axis, face)` looks up shape refs. */
+/** Plain number or expression string -> number. `ref(text)` looks up refs like "plate.x_max". */
 export function evalExpr(v, ref) {
   if (typeof v === 'number') return v;
   if (typeof v !== 'string') throw new Error(`expected a number, got ${JSON.stringify(v)}`);
@@ -51,10 +57,8 @@ export function evalExpr(v, ref) {
     if (!tk) throw new Error('expression ends early');
     if (tk.t === 'num') return tk.v;
     if (tk.t === 'ref') {
-      if (!ref) throw new Error(`shape refs aren't allowed here (${tk.v})`);
-      const [shape, af] = tk.v.split('.');
-      const [axis, face] = af.split('_');
-      return ref(shape, axis, face);
+      if (!ref) throw new Error(`refs aren't allowed here (${tk.v})`);
+      return ref(tk.v);
     }
     if (tk.t === '(') {
       const x = expr();
@@ -75,18 +79,24 @@ export function evalVec(v, ref) {
   return v.map((x) => evalExpr(x, ref));
 }
 
-/** Shape refs used by a value: [{shape, axis, face, text}] */
+/** Refs used by a value: [{shape, item, leaf, text}]. `shape` is the first name (a shape or a sketch). */
 export function refsOf(v) {
   if (typeof v !== 'string') return [];
-  return [...v.matchAll(REF_G)].map((m) => ({ shape: m[1], axis: m[2], face: m[3], text: m[0] }));
+  return [...v.matchAll(REF_G)].map((m) => ({ shape: m[1], item: m[3] !== undefined ? m[2] : undefined, leaf: m[3] ?? m[2], text: m[0] }));
 }
 
 export const hasRef = (v) => refsOf(v).length > 0;
 
-/** Rename shape `from` -> `to` inside an expression. */
+/** Rename shape / sketch `from` -> `to` inside an expression. */
 export function renameRef(v, from, to) {
   if (typeof v !== 'string') return v;
-  return v.replace(REF_G, (m, s, a, f) => (s === from ? `${to}.${a}_${f}` : m));
+  return v.replace(REF_G, (m, s, b, c) => (s === from ? [to, b, c].filter((x) => x !== undefined).join('.') : m));
+}
+
+/** Rename a sketch's point / line `from` -> `to` inside an expression ("sk.p1.u" -> "sk.hole.u"). */
+export function renameSketchItem(v, sketch, from, to) {
+  if (typeof v !== 'string') return v;
+  return v.replace(REF_G, (m, s, b, c) => (s === sketch && c !== undefined && b === from ? `${s}.${to}.${c}` : m));
 }
 
 // --- writing numbers back -----------------------------------------------------
@@ -122,6 +132,27 @@ export function exprPlus(base, off) {
   if (Math.abs(off) < 1e-9) return base;
   const lit = formatLen(Math.abs(off));
   return `${base} ${off < 0 ? '-' : '+'} ${lit}`;
+}
+
+/**
+ * Split a value into what it is measured from and by how much:
+ *   "sk.u_min + 2"  -> {base: "sk.u_min", off: 2}       3/4 -> {base: null, off: 0.75}
+ *   "sk.p1.u"       -> {base: "sk.p1.u", off: 0}        "(a.x_max + b.x_min) / 2" -> {base: <it>, off: 0}
+ * `ref` (optional) is used to make sure the trailing literal really is a top-level term.
+ */
+export function splitOffset(v, ref) {
+  if (typeof v === 'number') return { base: null, off: v };
+  if (!hasRef(v)) return { base: null, off: evalExpr(v) };
+  const m = v.match(TRAILING);
+  if (m) {
+    const base = v.slice(0, m.index).trim(), off = (m[1] === '-' ? -1 : 1) * evalExpr(m[2]);
+    if (hasRef(base)) {
+      try {
+        if (!ref || Math.abs(evalExpr(base, ref) + off - evalExpr(v, ref)) < 1e-9) return { base, off };
+      } catch { /* not a clean split */ }
+    }
+  }
+  return { base: v.trim(), off: 0 };
 }
 
 /**

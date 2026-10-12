@@ -1,0 +1,145 @@
+# =============================================================================
+# Cross-check fixture assembly spec                            schema_version: 2
+#
+# Written by the prim assembly editor (01_3d_Editor). Conventions: see
+# 00_Build_Files/assembly_template.yaml. Comments are not kept when the editor
+# saves this file -- keep notes in the `source:` fields instead.
+# =============================================================================
+
+schema_version: 2
+
+units:
+  length: in
+  angle: deg
+  force: lbf
+
+defaults:
+  cfg: {}
+
+materials:
+  rubber: {mu: 0.8}
+
+# -----------------------------------------------------------------------------
+# LINKS
+# -----------------------------------------------------------------------------
+links:
+  pelvis:
+    source: "cross-check fixture: every editor feature"
+
+    shapes:
+      hip_plate:
+        box: {from: [-3, -2, 0], to: [3, 2, "3/4"]}
+
+      hub:
+        cylinder:
+          from: ["hips.l_hole.x", "hips.l_hole.y", "hips.l_hole.z"]
+          to: ["hips.l_hole.x", "hips.l_hole.y", "hips.l_hole.z + 1"]
+          diameter: "1/2"
+
+      hub_r:
+        mirror: hub
+        plane: {y: "hip_plate.y_mid"}
+
+      belly:
+        ellipsoid: {center: [0, 0, "hip_plate.z_max + 1"], size: [4, 3, 2]}
+        rotate: [0, 0, 30]
+
+      tilted:
+        box: {center: [0, 0, -2], size: ["hip_plate.x_size / 2", 1, 1]}
+        rotate: [20, 0, 45]
+
+    sketches:
+      hips:
+        shape: hip_plate
+        face: "+z"
+        points:
+          l_hole: ["hips.u_min + 1-1/2", "hips.v_max - 3/4"]
+          r_hole: ["hips.l_hole.u", "hips.v_min + 3/4"]
+          tip: {from: l_hole, angle: -60, dist: 2}
+          "off": {line: mid, along: 1, offset: "-1/2"}
+        lines:
+          mid: {from: l_hole, to: r_hole}
+
+      side:
+        shape: tilted
+        face: "-y"
+        points:
+          a: ["side.u_max - 1/4", "side.v_mid"]
+
+      cap:
+        shape: hub
+        face: "-z"
+        points:
+          c: [0, "cap.v_max"]
+
+      back:
+        plane: xz
+        at: "hip_plate.y_min"
+        points:
+          b: ["hip_plate.x_max", "hips.tip.z"]
+
+    points:
+      hip_l: {sketch_point: "hips.l_hole"}
+      hip_r: {sketch_point: "hips.r_hole"}
+      hook: {sketch_point: "back.b"}
+
+  leg:
+    shapes:
+      thigh:
+        capsule: {from: [0, 0, 0], to: [0, 0, -6], diameter: 1}
+        material: rubber
+
+      knee:
+        sphere: {center: [0, 0, "thigh.z_min"], diameter: "thigh.diameter * 1.5"}
+
+    sketches:
+      front:
+        plane: yz
+        at: 0
+        points:
+          top: [0, 0]
+          low: ["front.top.u", -5]
+
+    points:
+      top: {sketch_point: "front.top"}
+      low: {sketch_point: "front.low"}
+
+# -----------------------------------------------------------------------------
+# JOINTS
+# -----------------------------------------------------------------------------
+joints:
+  pelvis_free:
+    type: free
+    parent: world
+    child: pelvis
+
+  hip:
+    type: revolute
+    parent: pelvis
+    child: leg
+    anchor_parent: hip_l
+    anchor_child: top
+    axis: y
+    start: 20
+    limit_lower: -45
+    limit_upper: 90
+    limit_ke: 10000.5
+
+# -----------------------------------------------------------------------------
+# BANDS -- tension-only elastic lines between two link points
+# -----------------------------------------------------------------------------
+bands:
+  tendon:
+    a: {link: pelvis, point: hook}
+    b: {link: leg, point: low}
+    rest_length: 5
+    stiffness: 2
+    damping: "1/100"
+
+# -----------------------------------------------------------------------------
+# SCENE -- world-frame starting poses (free-joint links only)
+# -----------------------------------------------------------------------------
+scene:
+  ground_plane: true
+  spawn:
+    pelvis: {at: [0, 0, 12], rotate: [0, 0, 10]}

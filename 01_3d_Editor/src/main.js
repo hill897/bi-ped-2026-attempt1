@@ -10,6 +10,7 @@ import { setupTools } from './view/tools.js';
 import { setupInspector } from './ui/inspector.js';
 import { setupOutliner } from './ui/outliner.js';
 import { setupToolbar, setupFooter } from './ui/toolbar.js';
+import { setupRefs } from './ui/refs.js';
 import { ui, status } from './ui/uistate.js';
 import {
   hooks, save, saveDraft, readDraft, openFile, deleteSelection, duplicateShape,
@@ -29,8 +30,16 @@ function rebuild() {
     view.setUnits(info);
     if (ui.snap && !info.snaps.includes(ui.snap)) ui.snap = info.snap;
   }
-  built = buildContent(view, store, ui);
+  // leave sketch mode if its sketch went away (deleted, undone, another file)
+  if (ui.sketch && !store.resolved.links[ui.sketch.link]?.sketches[ui.sketch.name]) ui.sketch = null;
+  built = buildContent(view, store, ui, {
+    editDim: (info, labelEl) => {
+      const r = labelEl.getBoundingClientRect();
+      tools.sketch.editDim(info, [r.left + r.width / 2, r.top + r.height / 2]);
+    },
+  });
   tools.attach();
+  document.getElementById('refs').hidden = !ui.showRefs;
 }
 
 let draftTimer = null;
@@ -58,11 +67,20 @@ function frameSelection() {
 
 hooks.startTool = tools.startTool;
 hooks.frameSelection = frameSelection;
+hooks.hover = (ref) => {
+  if (JSON.stringify(ref) === JSON.stringify(ui.hoverRef)) return;
+  ui.hoverRef = ref; // not ui.set(): hovering must not re-render the panels
+  rebuild();
+};
+hooks.enterSketch = tools.sketch.enter;
+hooks.exitSketch = tools.sketch.exit;
+hooks.sketchOnPlane = tools.sketch.createOnPlane;
 
 // --- panels -------------------------------------------------------------------------
 setupToolbar(document.getElementById('toolbar'));
 setupOutliner(document.getElementById('outliner'));
 setupInspector(document.getElementById('inspector'));
+setupRefs(document.getElementById('refs'), hooks);
 setupFooter(document.getElementById('problems'), document.getElementById('status'));
 
 // --- keyboard -------------------------------------------------------------------------
@@ -81,6 +99,10 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (ctrl) return;
+  if (ui.sketch) { // sketch mode keys
+    const sk = { p: 'sk-point', l: 'sk-line', d: 'sk-dim1' }[k];
+    if (sk) { tools.startTool(sk); e.preventDefault(); return; }
+  }
   switch (k) {
     case 'w': ui.set({ gizmo: 'translate' }); break;
     case 'e': ui.set({ gizmo: 'rotate' }); break;
@@ -88,10 +110,14 @@ window.addEventListener('keydown', (e) => {
     case 'a': tools.startTool('align1'); break;
     case 'p': tools.startTool('point'); break;
     case 'b': tools.startTool('band1'); break;
+    case 'k': tools.startTool('sketchFace'); break;
     case 'f': frameSelection(); break;
     case 'delete': case 'backspace': deleteSelection(); break;
     case 'escape':
+      tools.sketch.closePopup();
+      tools.sketch.hidePreview();
       if (ui.tool !== 'select') ui.set({ tool: 'select', toolData: null });
+      else if (ui.sketch) tools.sketch.exit();
       else store.select(null);
       break;
     default: return;

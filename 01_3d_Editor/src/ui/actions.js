@@ -11,7 +11,10 @@ import { el, btn, row, selectField } from './widgets.js';
 import { tryEdit, status } from './uistate.js';
 
 /** Filled in by main.js once the 3-D view exists. */
-export const hooks = { startTool: () => {}, frameSelection: () => {} };
+export const hooks = {
+  startTool: () => {}, frameSelection: () => {}, hover: () => {},
+  enterSketch: () => {}, exitSketch: () => {}, sketchOnPlane: () => {},
+};
 
 const hasAnyRef = (v) => refsOf(JSON.stringify(v ?? null)).length > 0;
 

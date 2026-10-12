@@ -11,8 +11,10 @@ import { formatLen } from '../model/expr.js';
 import { mulMV, transpose } from '../model/math3.js';
 import { ui, status, tryEdit } from '../ui/uistate.js';
 import { poseMatrix, keyOf } from './meshes.js';
+import { setupSketchTools, SKETCH_HINTS } from './sketchtools.js';
 
 const HINTS = {
+  ...SKETCH_HINTS,
   align1: 'Align: click the face of the selected shape to move  (Shift = its center)   Esc cancels',
   align2: 'Align: click the face to line it up with, on another shape in the same link  (Shift = center)',
   point: 'Add point: click a shape surface  (Shift = point at that shape\'s center)   Esc cancels',
@@ -27,6 +29,7 @@ export function setupTools(view, getBuilt) {
   ray.params.Line.threshold = 0.15;
   let down = null;
   let drag = null; // state captured at the start of a gizmo drag
+  const sk = setupSketchTools(view);
 
   // --- picking ---------------------------------------------------------------
   function hitAt(ev) {
@@ -34,6 +37,7 @@ export function setupTools(view, getBuilt) {
     const ndc = new THREE.Vector2(((ev.clientX - rect.left) / rect.width) * 2 - 1, -((ev.clientY - rect.top) / rect.height) * 2 + 1);
     ray.setFromCamera(ndc, camera);
     ray.params.Line.threshold = camera.position.distanceTo(view.orbit.target) * 0.01;
+    ray.params.Points.threshold = camera.position.distanceTo(view.orbit.target) * 0.012; // sketch points
     const hits = ray.intersectObjects(getBuilt().pickables, false);
     // markers (points, joints) and lines win over the solids they sit on
     const marker = hits.find((h) => h.object.userData.pick.type !== 'shape');
@@ -59,6 +63,7 @@ export function setupTools(view, getBuilt) {
   });
 
   function onClick(hit, ev) {
+    if ((ui.sketch || ui.tool === 'sketchFace') && sk.onClick(ev, hit)) return;
     const pick = hit?.object.userData.pick;
     switch (ui.tool) {
       case 'align1': return alignFirst(hit, pick, ev.shiftKey);
@@ -158,6 +163,15 @@ export function setupTools(view, getBuilt) {
       if (!p || p.error || !Array.isArray(doc.links[sel.link].points[sel.name])) return null;
       return { kind: 'point', pose: r.poses[sel.link], local: p.p };
     }
+    if (sel.type === 'skpoint') {
+      const K = r.links[sel.link]?.sketches[sel.sketch], P = K?.points?.[sel.name];
+      if (!P || P.error || !Array.isArray(doc.links[sel.link].sketches[sel.sketch].points[sel.name])) return null;
+      // gizmo axes = the sketch's u, v (and its normal, hidden)
+      const F = [0, 1, 2].map((i) => [K.U[i], K.V[i], K.N[i]]);
+      const R = r.poses[sel.link].R;
+      const RF = R.map((row) => [0, 1, 2].map((j) => row[0] * F[0][j] + row[1] * F[1][j] + row[2] * F[2][j]));
+      return { kind: 'skpoint', pose: r.poses[sel.link], local: P.p, frame: RF, K };
+    }
     if (sel.type === 'link') {
       const free = Object.values(doc.joints || {}).some((j) => j?.child === sel.name && j.type === 'free');
       if (!free) return null;
@@ -173,10 +187,11 @@ export function setupTools(view, getBuilt) {
     if (!t || ui.tool !== 'select') { gizmo.detach(); return; }
     const M = poseMatrix(t.pose.p, t.pose.R);
     proxy.position.set(...t.local).applyMatrix4(M);
-    proxy.quaternion.setFromRotationMatrix(M);
+    proxy.quaternion.setFromRotationMatrix(t.frame ? poseMatrix([0, 0, 0], t.frame) : M);
     proxy.scale.set(1, 1, 1);
     proxy.updateMatrixWorld();
-    gizmo.setMode(t.kind === 'shape' ? ui.gizmo : ui.gizmo === 'scale' ? 'translate' : ui.gizmo);
+    gizmo.showZ = t.kind !== 'skpoint'; // sketch points stay on their plane
+    gizmo.setMode(t.kind === 'shape' ? ui.gizmo : t.kind === 'skpoint' || ui.gizmo === 'scale' ? 'translate' : ui.gizmo);
     gizmo.setSpace('local');
     gizmo.setRotationSnap(ui.rotSnap ? THREE.MathUtils.degToRad(ui.rotSnap) : null);
     gizmo.setTranslationSnap(null); // we snap the delta ourselves
@@ -193,7 +208,8 @@ export function setupTools(view, getBuilt) {
       pos: proxy.position.clone(), quat: proxy.quaternion.clone(),
       def: sel.type === 'shape' ? JSON.parse(JSON.stringify(store.shapeDef(sel.link, sel.name)))
         : sel.type === 'point' ? [...store.doc.links[sel.link].points[sel.name]]
-          : JSON.parse(JSON.stringify(store.doc.scene?.spawn?.[sel.name] || {})),
+          : sel.type === 'skpoint' ? [...store.doc.links[sel.link].sketches[sel.sketch].points[sel.name]]
+            : JSON.parse(JSON.stringify(store.doc.scene?.spawn?.[sel.name] || {})),
       L: sel.link ? store.resolved.links[sel.link] : null, // resolver frozen at drag start: refs evaluate consistently
     };
   });
@@ -208,7 +224,11 @@ export function setupTools(view, getBuilt) {
       if (mode === 'translate') {
         const dw = proxy.position.clone().sub(drag.pos);
         const d = mulMV(RT, [dw.x, dw.y, dw.z]).map((x) => snapTo(x, ui.snap));
-        if (sel.type === 'shape') apply = (doc) => { doc.links[sel.link].shapes[sel.name] = translateShape(drag.def, d, L.ref); };
+        if (sel.type === 'skpoint') {
+          const dl = mulMV(RT, [dw.x, dw.y, dw.z]), K = t.K;
+          const duv = [K.U, K.V].map((A) => snapTo(dl[0] * A[0] + dl[1] * A[1] + dl[2] * A[2], ui.snap));
+          apply = (doc) => { doc.links[sel.link].sketches[sel.sketch].points[sel.name] = translatePoint(drag.def, duv, L.ref); };
+        } else if (sel.type === 'shape') apply = (doc) => { doc.links[sel.link].shapes[sel.name] = translateShape(drag.def, d, L.ref); };
         else if (sel.type === 'point') apply = (doc) => { doc.links[sel.link].points[sel.name] = translatePoint(drag.def, d, L.ref); };
         else apply = (doc) => { doc.scene.spawn ||= {}; doc.scene.spawn[sel.name] = moveSpawn(drag.def, d); };
       } else if (mode === 'rotate') {
@@ -237,6 +257,7 @@ export function setupTools(view, getBuilt) {
 
   // --- tool state --------------------------------------------------------------
   function startTool(tool) {
+    if (tool === 'sketchFace' || tool.startsWith('sk-')) return sk.startTool(tool);
     if (tool === 'align1') {
       const s = store.selection;
       if (s?.type !== 'shape') return status('select a shape first, then press A', 'err');
@@ -252,5 +273,5 @@ export function setupTools(view, getBuilt) {
     attach();
   });
 
-  return { attach, startTool, keyOf };
+  return { attach, startTool, keyOf, sketch: sk };
 }

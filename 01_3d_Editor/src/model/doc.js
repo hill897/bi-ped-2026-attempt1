@@ -3,7 +3,7 @@
 // Every change goes through `store.edit(fn)`; listeners re-render from scratch.
 
 import { resolveAssembly, kindOf } from './resolve.js';
-import { renameRef, refsOf, evalExpr } from './expr.js';
+import { renameRef, renameSketchItem, refsOf, evalExpr } from './expr.js';
 
 export const LENGTH_UNITS = ['in', 'mm', 'ft'];          // what the Python loader's TO_M knows
 export const FORCE_UNITS = ['N', 'lbf'];
@@ -129,6 +129,9 @@ class Store {
     const ok = {
       shape: () => d.links?.[s.link]?.shapes?.[s.name] !== undefined,
       point: () => d.links?.[s.link]?.points?.[s.name] !== undefined,
+      sketch: () => d.links?.[s.link]?.sketches?.[s.name] !== undefined,
+      skpoint: () => d.links?.[s.link]?.sketches?.[s.sketch]?.points?.[s.name] !== undefined,
+      skline: () => d.links?.[s.link]?.sketches?.[s.sketch]?.lines?.[s.name] !== undefined,
       link: () => d.links?.[s.name] !== undefined,
       joint: () => d.joints?.[s.name] !== undefined,
       band: () => d.bands?.[s.name] !== undefined,
@@ -171,14 +174,42 @@ function mapStrings(v, f) {
   return v;
 }
 
+/** Rewrite every expression inside one link. */
+function mapLinkExprs(L, f) {
+  for (const k of ['shapes', 'sketches', 'points', 'check']) if (L[k]) L[k] = mapStrings(L[k], f);
+}
+
 export function renameShape(doc, link, from, to) {
   const L = doc.links[link];
   renameKey(L.shapes, from, to);
-  // expressions anywhere in the link (shapes, points, check)
-  for (const k of ['shapes', 'points', 'check']) if (L[k]) L[k] = mapStrings(L[k], (s) => renameRef(s, from, to));
+  mapLinkExprs(L, (s) => renameRef(s, from, to));
   for (const s of Object.values(L.shapes)) if (s?.mirror === from) s.mirror = to;
   for (const p of Object.values(L.points || {})) if (p?.center_of === from) p.center_of = to;
+  for (const k of Object.values(L.sketches || {})) if (k?.shape === from) k.shape = to;
   if (L.check?.ignore) L.check.ignore = L.check.ignore.map((n) => (n === from ? to : n));
+}
+
+export function renameSketch(doc, link, from, to) {
+  const L = doc.links[link];
+  renameKey(L.sketches, from, to);
+  mapLinkExprs(L, (s) => renameRef(s, from, to));
+  for (const p of Object.values(L.points || {})) {
+    if (typeof p?.sketch_point === 'string' && p.sketch_point.split('.')[0] === from) p.sketch_point = `${to}.${p.sketch_point.split('.')[1]}`;
+  }
+}
+
+/** Rename a point or line inside a sketch (kind = 'points' | 'lines'). */
+export function renameSketchItemDoc(doc, link, sketch, kind, from, to) {
+  const L = doc.links[link], K = L.sketches[sketch];
+  renameKey(K[kind], from, to);
+  mapLinkExprs(L, (s) => renameSketchItem(s, sketch, from, to));
+  if (kind === 'points') {
+    for (const l of Object.values(K.lines || {})) { if (l?.from === from) l.from = to; if (l?.to === from) l.to = to; }
+    for (const p of Object.values(K.points || {})) if (p && !Array.isArray(p) && p.from === from) p.from = to;
+    for (const p of Object.values(L.points || {})) if (p?.sketch_point === `${sketch}.${from}`) p.sketch_point = `${sketch}.${to}`;
+  } else {
+    for (const p of Object.values(K.points || {})) if (p && !Array.isArray(p) && p.line === from) p.line = to;
+  }
 }
 
 export function renamePoint(doc, link, from, to) {
@@ -200,13 +231,14 @@ export function renameLink(doc, from, to) {
   if (doc.scene?.spawn?.[from] !== undefined) renameKey(doc.scene.spawn, from, to);
 }
 
-/** Shapes in `link` whose definition depends on `name` (refs, mirror, transitively). */
+/** Shapes and sketches in `link` that depend on `name` (refs, mirror, sketched-on; transitively). */
 export function dependents(doc, link, name) {
-  const shapes = doc.links[link]?.shapes || {};
-  const direct = (n) => Object.keys(shapes).filter((k) => {
-    const d = shapes[k];
-    return d?.mirror === n || refsIn(d).includes(n);
-  });
+  const L = doc.links[link] || {};
+  const shapes = L.shapes || {}, sketches = L.sketches || {};
+  const direct = (n) => [
+    ...Object.keys(shapes).filter((k) => shapes[k]?.mirror === n || refsIn(shapes[k]).includes(n)),
+    ...Object.keys(sketches).filter((k) => sketches[k]?.shape === n || refsIn(sketches[k]).includes(n)),
+  ];
   const out = new Set(), todo = [name];
   while (todo.length) for (const k of direct(todo.pop())) if (!out.has(k) && k !== name) { out.add(k); todo.push(k); }
   return [...out];
@@ -256,11 +288,16 @@ export function validate(doc, r) {
       if (kindOf(links[ln].shapes[sn]) === 'ellipsoid') hasEllipsoid = true;
     }
     for (const [pn, p] of Object.entries(L.points)) if (p.error) err(`${ln} point ${pn}: ${p.error}`, { type: 'point', link: ln, name: pn });
+    for (const [kn, K] of Object.entries(L.sketches)) {
+      if (K.error) { err(`${ln} sketch ${kn}: ${K.error}`, { type: 'sketch', link: ln, name: kn }); continue; }
+      for (const [pn, p] of Object.entries(K.points)) if (p.error) err(`${ln} ${kn}.${pn}: ${p.error}`, { type: 'skpoint', link: ln, sketch: kn, name: pn });
+      for (const [n, l] of Object.entries(K.lines)) if (l.error) err(`${ln} ${kn}.${n}: ${l.error}`, { type: 'skline', link: ln, sketch: kn, name: n });
+    }
     const c = L.check;
     if (c.error) err(`${ln} check.bbox: ${c.error}`, { type: 'link', name: ln });
     else if (c.ok === false) err(`${ln} check.bbox mismatch -- shapes span ${fmtBox(c.env)}, check says ${fmtBox(c.want)}`, { type: 'link', name: ln });
   }
-  if (hasEllipsoid) info('ellipsoid shapes need the ellipsoid branch in your Python loader (see 01_3d_Editor/README.md)', null);
+  if (hasEllipsoid) info('ellipsoids (and sketches) load with 02_Python_Files/m01_assembly_loader.py, not the teeter-totter loader', null);
 
   // joints
   const childOf = {};
