@@ -46,10 +46,10 @@ function flow(v) {
 // --- key order -------------------------------------------------------------------
 const ORDER = {
   top: ['schema_version', 'units', 'defaults', 'materials', 'links', 'joints', 'bands', 'scene'],
-  link: ['source', 'shapes', 'sketches', 'points', 'check'],
+  link: ['source', 'color', 'shapes', 'sketches', 'points', 'check'],
   sketch: ['shape', 'face', 'plane', 'at', 'points', 'lines'],
   shape: ['box', 'sphere', 'cylinder', 'capsule', 'ellipsoid', 'mesh', 'mirror', 'plane', 'rotate', 'material', 'cfg'],
-  geom: ['from', 'to', 'min', 'center', 'axis', 'length', 'size', 'diameter', 'file', 'file_units'],
+  geom: ['from', 'to', 'min', 'center', 'bottom_center', 'top_center', 'axis', 'length', 'size', 'diameter', 'file', 'file_units'],
   joint: ['type', 'parent', 'child', 'anchor_parent', 'anchor_child', 'axis', 'child_rotate', 'start'],
   band: ['a', 'b', 'rest_length', 'stiffness', 'damping'],
   check: ['bbox', 'ignore', 'tol'],

@@ -179,16 +179,37 @@ function mapLinkExprs(L, f) {
   for (const k of ['shapes', 'sketches', 'points', 'check']) if (L[k]) L[k] = mapStrings(L[k], f);
 }
 
-/** Refs from OTHER links into `link` start with the link name: rename those too. */
-function renameInOtherLinks(doc, link, path, to) {
-  for (const [n, L] of Object.entries(doc.links || {})) if (n !== link) mapLinkExprs(L, (s) => renamePath(s, [link, ...path], to));
+/**
+ * Every expression in the file, with the link it is evaluated in: f(text, link) -> text.
+ * Besides the links themselves, inline joint anchors and inline band points hold refs too.
+ */
+function mapDocExprs(doc, f) {
+  for (const [n, L] of Object.entries(doc.links || {})) mapLinkExprs(L, (s) => f(s, n));
+  for (const j of Object.values(doc.joints || {})) {
+    if (!j) continue;
+    if (Array.isArray(j.anchor_parent)) j.anchor_parent = mapStrings(j.anchor_parent, (s) => f(s, j.parent));
+    if (Array.isArray(j.anchor_child)) j.anchor_child = mapStrings(j.anchor_child, (s) => f(s, j.child));
+  }
+  for (const b of Object.values(doc.bands || {})) {
+    for (const e of [b?.a, b?.b]) if (Array.isArray(e?.point)) e.point = mapStrings(e.point, (s) => f(s, e.link));
+  }
+}
+
+/**
+ * Point every ref to `path` (shape / sketch / sketch item) in `link` at its new last name `to`:
+ * "<link>.<path>..." anywhere in the file, and the bare "<path>..." inside `link` itself.
+ */
+function renameRefsTo(doc, link, path, to) {
+  mapDocExprs(doc, (s, ctx) => {
+    s = renamePath(s, [link, ...path], to);
+    return ctx === link ? renamePath(s, path, to) : s;
+  });
 }
 
 export function renameShape(doc, link, from, to) {
   const L = doc.links[link];
   renameKey(L.shapes, from, to);
-  mapLinkExprs(L, (s) => renameRef(s, from, to));
-  renameInOtherLinks(doc, link, [from], to);
+  renameRefsTo(doc, link, [from], to);
   for (const s of Object.values(L.shapes)) if (s?.mirror === from) s.mirror = to;
   for (const p of Object.values(L.points || {})) if (p?.center_of === from) p.center_of = to;
   for (const k of Object.values(L.sketches || {})) if (k?.shape === from) k.shape = to;
@@ -198,8 +219,7 @@ export function renameShape(doc, link, from, to) {
 export function renameSketch(doc, link, from, to) {
   const L = doc.links[link];
   renameKey(L.sketches, from, to);
-  mapLinkExprs(L, (s) => renameRef(s, from, to));
-  renameInOtherLinks(doc, link, [from], to);
+  renameRefsTo(doc, link, [from], to);
   for (const p of Object.values(L.points || {})) {
     if (typeof p?.sketch_point === 'string' && p.sketch_point.split('.')[0] === from) p.sketch_point = `${to}.${p.sketch_point.split('.')[1]}`;
   }
@@ -209,8 +229,7 @@ export function renameSketch(doc, link, from, to) {
 export function renameSketchItemDoc(doc, link, sketch, kind, from, to) {
   const L = doc.links[link], K = L.sketches[sketch];
   renameKey(K[kind], from, to);
-  mapLinkExprs(L, (s) => renamePath(s, [sketch, from], to));
-  renameInOtherLinks(doc, link, [sketch, from], to);
+  renameRefsTo(doc, link, [sketch, from], to);
   if (kind === 'points') {
     for (const l of Object.values(K.lines || {})) { if (l?.from === from) l.from = to; if (l?.to === from) l.to = to; }
     for (const p of Object.values(K.points || {})) if (p && !Array.isArray(p) && p.from === from) p.from = to;
@@ -231,7 +250,11 @@ export function renamePoint(doc, link, from, to) {
 
 export function renameLink(doc, from, to) {
   renameKey(doc.links, from, to);
-  for (const L of Object.values(doc.links)) mapLinkExprs(L, (s) => renameRef(s, from, to)); // cross-link refs
+  // cross-link refs -- except where a local shape / sketch is also called `from` (local names win)
+  mapDocExprs(doc, (s, ctx) => {
+    const L = doc.links[ctx];
+    return L && (from in (L.shapes || {}) || from in (L.sketches || {})) ? s : renameRef(s, from, to);
+  });
   for (const j of Object.values(doc.joints || {})) {
     if (j.parent === from) j.parent = to;
     if (j.child === from) j.child = to;

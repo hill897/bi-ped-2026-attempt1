@@ -56,3 +56,23 @@ test('reframe into a rotated link keeps the world geometry', () => {
   assert.equal(d.cylinder.axis, 'x'); // link b's +x is world +y
   assert.deepEqual(convertBoxForm(doc.links.L.shapes.wall, L.shapes.wall, 'min').box.min, ['15-1/4', 0, '3/4']);
 });
+
+test('box forms: bottom_center / top_center resolve and convert both ways', () => {
+  const doc = (box, more) => ({ schema_version: 2, units: { length: 'in', angle: 'deg' }, links: { a: { shapes: { b: { box, ...more } } } }, joints: { f: { type: 'free', parent: 'world', child: 'a' } } });
+  const at = (box, more) => resolveAssembly(doc(box, more)).links.a.shapes.b;
+  const ref = at({ from: [0, 0, 1], to: [4, 2, 7] });
+  const bot = at({ bottom_center: [2, 1, 1], size: [4, 2, 6] }), top = at({ top_center: [2, 1, 7], size: [4, 2, 6] });
+  assert.deepEqual(bot.aabb, ref.aabb);
+  assert.deepEqual(top.aabb, ref.aabb);
+  const def = { box: { from: [0, 0, 1], to: [4, 2, 7] } };
+  for (const form of ['bottom_center', 'top_center', 'min', 'center', 'from']) {
+    const out = convertBoxForm(def, ref, form);
+    assert.deepEqual(at(out.box).aabb, ref.aabb, form);
+  }
+  assert.deepEqual(convertBoxForm(def, ref, 'bottom_center').box, { bottom_center: [2, 1, 1], size: [4, 2, 6] });
+  assert.deepEqual(convertBoxForm(def, ref, 'top_center').box, { top_center: [2, 1, 7], size: [4, 2, 6] });
+  // a size written as an expression survives a form change
+  assert.deepEqual(convertBoxForm({ box: { center: [2, 1, 4], size: ['2*2', 2, 6] } }, ref, 'bottom_center').box.size, ['2*2', 2, 6]);
+  assert.match(at({ bottom_center: [0, 0, 0], size: [1, 1, 1] }, { rotate: [0, 0, 10] }).error ?? '', /rotate/);
+  assert.match(at({ bottom_center: [0, 0, 0], center: [0, 0, 0], size: [1, 1, 1] }).error ?? '', /exactly one/);
+});

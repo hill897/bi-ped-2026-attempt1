@@ -1,7 +1,7 @@
 // Right-hand panel: edit whatever is selected.
 
 import { store, uniqueName, topNames, renameShape, renamePoint, renameLink, renameKey, renameSketch, renameSketchItemDoc, dependents, deleteLink, JOINT_TYPES, LENGTH_UNITS, FORCE_UNITS } from '../model/doc.js';
-import { kindOf, FACES } from '../model/resolve.js';
+import { kindOf, FACES, BOX_AT } from '../model/resolve.js';
 import { linkItemNames, takenNames, allItemNames, toCartesian, dimToLine, lineToPolar } from '../model/sketch.js';
 import { showLen, formatLen, formatAngle, refsOf, evalExpr } from '../model/expr.js';
 import { eulerOf } from '../model/math3.js';
@@ -11,7 +11,7 @@ import {
 import { el, row, line, btn, section, textField, exprField, vecField, selectField, checkField, kvField, rerender } from './widgets.js';
 import { tryEdit, status, ui } from './uistate.js';
 import { hooks, deleteShapeUI, duplicateShape, mirrorTwin, moveShapeToLink, attachLink } from './actions.js';
-import { linkColor } from '../view/meshes.js';
+import { linkColor, autoLinkColor } from '../view/meshes.js';
 
 const NAME_OK = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SHAPE_CFG_KEYS = ['density', 'mu', 'restitution', 'mu_rolling', 'mu_torsional', 'condim', 'has_shape_collision', 'ke', 'kd', 'kf', 'thickness', 'is_visible', 'collision_group'];
@@ -80,12 +80,16 @@ function shapePanel({ link, name }) {
   const needsGood = (fn) => (s.error ? status('fix the shape first', 'err') : fn());
 
   if (kind === 'box') {
-    const form = 'from' in g ? 'from' : 'min' in g ? 'min' : 'center';
-    geo.append(row('Form', selectField([['from', 'from + to (corners)'], ['min', 'min + size'], ['center', 'center + size']], form,
+    const form = 'from' in g ? 'from' : BOX_AT.find((k) => k in g) ?? 'center';
+    const FORMS = [['from', 'from + to (corners)', 'From'], ['min', 'min + size', 'Min'], ['center', 'center + size', 'Center'],
+      ['bottom_center', 'center bottom + size', 'Bottom center'], ['top_center', 'center top + size', 'Top center']];
+    geo.append(row('Form', selectField(FORMS.map(([v, text]) => [v, text]), form,
       (f) => needsGood(() => set((sd) => Object.assign(sd, convertBoxForm(sd, s, f)))), 'form')));
     if (form === 'from') geo.append(vec('From', 'from'), vec('To', 'to'));
-    if (form === 'min') geo.append(vec('Min', 'min'), vec('Size', 'size'));
-    if (form === 'center') geo.append(vec('Center', 'center'), vec('Size', 'size'));
+    else geo.append(vec(FORMS.find(([v]) => v === form)[2], form), vec('Size', 'size'));
+    if (form === 'bottom_center' || form === 'top_center') {
+      geo.append(el('div', { class: 'note', text: `The center of the box's ${form === 'top_center' ? 'top (+z)' : 'bottom (-z)'} face. Changing the height keeps that face where it is.` }));
+    }
   } else if (kind === 'sphere') {
     geo.append(vec('Center', 'center'), num('Diameter', 'diameter'));
   } else if (kind === 'ellipsoid') {
@@ -118,7 +122,7 @@ function shapePanel({ link, name }) {
   if (kind !== 'mirror' && kind !== 'sphere') {
     const lockedBox = kind === 'box' && !('center' in g);
     geo.append(lockedBox && def.rotate === undefined
-      ? row('Rotate', el('div', { class: 'note', text: 'from/to and min/size boxes can\'t rotate -- switch Form to center + size, or just use the rotate gizmo (E), which converts it.' }))
+      ? row('Rotate', el('div', { class: 'note', text: 'Only center + size boxes can rotate -- switch Form, or just use the rotate gizmo (E), which converts it.' }))
       : optionalVec('Rotate', def.rotate, (v) => set((sd) => { if (v === undefined) delete sd.rotate; else sd.rotate = v; }), 'rot',
         kind === 'cylinder' || kind === 'capsule' ? 'Usually not needed: set the axis instead.' : 'Degrees, extrinsic X then Y then Z, about the shape center.', { ref, link }));
   }
@@ -206,6 +210,19 @@ function pointPanel({ link, name }) {
   return out;
 }
 
+/** Color swatch for a link: dragging in the picker is one undo step; "auto" goes back to the palette. */
+function colorPicker(link) {
+  const doc = store.doc;
+  const own = doc.links[link].color !== undefined;
+  const input = el('input', { type: 'color', value: linkColor(doc, link), 'data-key': 'color', title: 'Color of every shape in this link (saved in the file, ignored by the loader)' });
+  Object.assign(input.style, { flex: 'none', width: '44px', height: '26px', padding: '1px 2px', border: '1px solid var(--line)', borderRadius: '7px', background: 'var(--input)', cursor: 'pointer' });
+  input.addEventListener('input', () => tryEdit((d) => { d.links[link].color = input.value; }, { merge: `color-${link}` }));
+  input.addEventListener('change', () => store.endMerge());
+  return line(input,
+    el('span', { class: 'readout', text: own ? input.value : `auto (${autoLinkColor(doc, link)})` }),
+    own ? btn('auto', () => tryEdit((d) => { delete d.links[link].color; }), { title: 'Use the palette color again' }) : null);
+}
+
 // =====================================================================================
 // LINK
 // =====================================================================================
@@ -219,6 +236,7 @@ function linkPanel({ name }) {
     if (tryEdit((dd) => renameLink(dd, name, n))) store.select({ type: 'link', name: n });
   }, 'name')));
   out.push(row('Source', textField(d.source ?? '', (v) => setL((l) => { if (v.trim()) l.source = v; else delete l.source; }), 'src', 'drawing name / notes')));
+  out.push(row('Color', colorPicker(name)));
   out.push(el('div', { class: 'note', text: `${Object.keys(d.shapes || {}).length} shapes, ${Object.keys(d.points || {}).length} points. New prims from the toolbar go into the selected link.` }));
 
   // joint to parent
@@ -352,6 +370,15 @@ function jointPanel({ name }) {
       const readout = el('span', { class: 'readout', text: (+cur).toFixed(2) });
       const range = el('input', { type: 'range', min: lo, max: hi, step: (hi - lo) / 400, value: cur, 'data-key': 'preview' });
       range.addEventListener('input', () => { readout.textContent = (+range.value).toFixed(2); store.setPreview(name, +range.value); });
+      // the panel isn't rebuilt for preview changes (that would fight a drag): a reset (here or the
+      // footer's "previewing ✕") moves the slider back to the start value through this
+      range.sync = () => {
+        if (store.preview[name] !== undefined) return;
+        let start = 0;
+        try { start = evalExpr(j.start ?? 0); } catch { /* bad start: 0 */ }
+        range.value = start;
+        readout.textContent = (+start).toFixed(2);
+      };
       out.push(section(['Preview (not saved)', btn('reset', () => store.setPreview(name, null))],
         el('div', { class: 'slider' }, range, readout),
         line(btn('Use as start', () => set('start', formatLen(+range.value))))));
@@ -639,6 +666,12 @@ export function setupInspector(container) {
   let queued = false;
   const render = () => {
     queued = false;
+    // don't rebuild the panel under an open color picker (it would close); catch up when it closes
+    const a = document.activeElement;
+    if (a instanceof HTMLInputElement && a.type === 'color' && container.contains(a)) {
+      a.addEventListener('blur', () => { if (!queued) { queued = true; requestAnimationFrame(render); } }, { once: true });
+      return;
+    }
     const sel = store.selection;
     rerender(container, () => {
       try {
@@ -663,7 +696,10 @@ export function setupInspector(container) {
   };
   // Deferred: a field committing on blur must not destroy the field being clicked next.
   const schedule = (why) => {
-    if (why === 'preview') return; // slider drags don't rebuild the panel under the mouse
+    if (why === 'preview') { // slider drags don't rebuild the panel under the mouse; a reset just moves the slider
+      container.querySelector('[data-key="preview"]')?.sync?.();
+      return;
+    }
     if (!queued) { queued = true; requestAnimationFrame(render); }
   };
   store.subscribe(schedule);

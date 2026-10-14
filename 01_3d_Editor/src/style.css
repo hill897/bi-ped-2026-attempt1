@@ -153,18 +153,25 @@ footer { display: flex; flex-direction: column; background: var(--panel); border
 .row > .ctl > .line { display: flex; gap: 4px; align-items: center; }
 .row > .ctl > .line > input, .row > .ctl > .line > select { flex: 1; }
 .vec { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
-.vec.tall { grid-template-columns: 1fr; gap: 1px; }
-.f { position: relative; display: flex; flex-direction: column; min-width: 0; }
+.vec.tall { grid-template-columns: 1fr; gap: 3px; }
+/* one field = a shaded box: header (axis label, = value, 🔗) above the input */
+.f {
+  position: relative; display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  padding: 3px 4px 4px; border-radius: 9px; background: rgba(255, 255, 255, .035); border: 1px solid var(--line-soft);
+  transition: border-color .12s, background .12s;
+}
+.f:focus-within { border-color: rgba(79, 216, 224, .45); background: rgba(79, 216, 224, .05); }
+.f.bad { border-color: rgba(255, 111, 97, .5); }
 .f input { width: 100%; }
 .f input.ref { border-color: rgba(79, 216, 224, .4); color: #a9eef2; background: rgba(79, 216, 224, .06); }
 .f input.bad { border-color: var(--err); color: var(--err); background: rgba(255, 111, 97, .06); }
-.f .val { font-size: 10.5px; color: var(--muted); padding-left: 3px; height: 14px; white-space: nowrap; overflow: hidden; display: flex; justify-content: space-between; }
-.f .val .lnk { cursor: pointer; color: #58a9b0; }
+.f .val { display: flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--muted); padding: 0 3px; min-height: 15px; white-space: nowrap; overflow: hidden; }
+.f .val .ax { font-weight: 800; font-size: 11.5px; }
+.ax-x, .ax-u { color: var(--ax-x); } .ax-y, .ax-v { color: var(--ax-y); } .ax-z { color: var(--ax-z); }
+.f .val .shown { flex: 1; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+.f.bad .val .shown { color: var(--err); text-align: left; }
+.f .val .lnk { cursor: pointer; color: #58a9b0; flex: none; }
 .f .val .lnk:hover { color: var(--accent-2); }
-.f .ax { position: absolute; left: -10px; top: 3px; font-size: 10px; color: var(--muted); }
-.vec .f:nth-child(1) .val::before { content: "x "; color: var(--ax-x); font-weight: 800; }
-.vec .f:nth-child(2) .val::before { content: "y "; color: var(--ax-y); font-weight: 800; }
-.vec .f:nth-child(3) .val::before { content: "z "; color: var(--ax-z); font-weight: 800; }
 .actions { display: flex; flex-wrap: wrap; gap: 5px; margin: 2px 0 4px; }
 .note { color: var(--muted); font-size: 12px; margin: 4px 0; font-weight: 500; }
 .badge { font-size: 10.5px; font-weight: 800; padding: 1px 8px; border-radius: 10px; text-transform: none; letter-spacing: 0; }
@@ -207,10 +214,11 @@ dialog .files .item { padding: 6px 10px; }
 dialog .buttons { display: flex; justify-content: flex-end; gap: 6px; margin-top: 12px; }
 
 /* --- references panel ------------------------------------------------------- */
-#refs { width: 290px; background: var(--panel); border-left: 1px solid var(--line-soft); display: flex; flex-direction: column; min-height: 0; }
+#refs { width: 312px; background: var(--panel); border-left: 1px solid var(--line-soft); display: flex; flex-direction: column; min-height: 0; }
 #refs[hidden] { display: none; }
 .refs-head { padding: 10px 12px 8px; border-bottom: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 6px; }
-.refs-head .title { font-weight: 800; font-size: 14px; }
+.refs-head .title-row { display: flex; align-items: center; gap: 5px; }
+.refs-head .title { font-weight: 800; font-size: 14px; flex: 1; }
 .refs-head input { border-radius: 16px; padding: 4px 12px; }
 .refs-head .note { margin: 0; font-size: 11.5px; }
 .refs-head .note b { color: var(--accent); }
@@ -224,8 +232,14 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 6px; margin-top
 .rh .tag.here { color: var(--accent-2); font-weight: 700; }
 .rb { padding-left: 12px; }
 .rb .rb { padding-left: 10px; }
-.rr { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 8px 4px 24px; align-items: center; }
-.rr .rn { width: 100%; color: var(--text); font-size: 12px; font-weight: 700; margin: 3px 0 0 -10px; }
+/* chips sit in a 3-column grid: x | y | z (rows min, mid, max, size, then extras) */
+.rgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; padding: 2px 8px 6px 18px; }
+.rgrid .chip { justify-content: space-between; gap: 4px; padding: 1px 6px; min-width: 0; overflow: hidden; }
+.rgrid .chip:not(:has(b)) { justify-content: center; }
+.rgrid .chip .k, .rgrid .chip b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rgrid .chip.xyz .k { color: var(--accent-2); }
+.ritem .rn { padding: 3px 8px 0 18px; color: var(--text); font-size: 11.5px; font-weight: 700; }
+.ritem .rgrid { padding-top: 2px; }
 .chip {
   display: inline-flex; gap: 5px; align-items: baseline; padding: 1px 8px; border-radius: 12px;
   background: var(--panel-2); border: 1px solid transparent; font-size: 11px; cursor: pointer; user-select: none;
@@ -254,5 +268,3 @@ input.dim-edit {
 }
 .vec.uv { grid-template-columns: repeat(2, 1fr); }
 .vec.uv.tall { grid-template-columns: 1fr; }
-.vec.uv .f:nth-child(1) .val::before { content: "u "; color: var(--ax-x); font-weight: 800; }
-.vec.uv .f:nth-child(2) .val::before { content: "v "; color: var(--ax-y); font-weight: 800; }

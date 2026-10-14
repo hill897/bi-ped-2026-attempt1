@@ -44,6 +44,9 @@ const PLANE_UV = {
 };
 export const FACES = Object.keys(FACE_UV);
 
+/** Box forms that place the box by one point (plus `size`); the other form is from + to. */
+export const BOX_AT = ['min', 'center', 'bottom_center', 'top_center'];
+
 // --- one link ----------------------------------------------------------------
 export class LinkResolver {
   constructor(name, d, asm = null) {
@@ -301,9 +304,13 @@ export class LinkResolver {
     const rotate = () => { if (d.rotate) s.R = mulMM(euler(this.vec(d.rotate)), s.R); };
     const publish = () => { this.partial[name] = s; };
     if (kind === 'box') {
-      const forms = ['from' in g && 'to' in g, 'min' in g && 'size' in g, 'center' in g && 'size' in g].filter(Boolean);
-      if (forms.length !== 1) throw new Error('box needs exactly one of: from+to, min+size, center+size');
-      if (('from' in g || 'min' in g) && d.rotate) throw new Error('from/to and min/size are only allowed on unrotated boxes -- use center+size');
+      const at = BOX_AT.filter((k) => k in g);
+      if (('from' in g) + at.length !== 1 || ('from' in g ? !('to' in g) : !('size' in g))) {
+        throw new Error('box needs exactly one of: from+to, min+size, center+size, bottom_center+size, top_center+size');
+      }
+      if (('from' in g || (at[0] !== 'center' && at.length)) && d.rotate) {
+        throw new Error('only center+size boxes can rotate (from/to, min, bottom_center, top_center: unrotated)');
+      }
       if ('from' in g) {
         const a = this.vec(g.from), b = this.vec(g.to);
         Object.assign(s, { c: scale(add(a, b), 0.5), half: scale(sub(b, a).map(Math.abs), 0.5) });
@@ -312,7 +319,13 @@ export class LinkResolver {
         s.half = scale(this.vec(g.size), 0.5);
         rotate();
         publish();
-        s.c = 'min' in g ? add(this.vec(g.min), s.half) : this.vec(g.center);
+        const p = this.vec(g[at[0]]), h = s.half;
+        s.c = {
+          center: p,
+          min: add(p, h),
+          bottom_center: [p[0], p[1], p[2] + h[2]], // center of the -z face
+          top_center: [p[0], p[1], p[2] - h[2]],    // center of the +z face
+        }[at[0]];
       }
     } else if (kind === 'sphere') {
       s.r = this.num(g.diameter) / 2;

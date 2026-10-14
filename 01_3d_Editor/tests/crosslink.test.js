@@ -112,3 +112,30 @@ test('align to a shape in another link writes a cross-link ref', async () => {
   const r = resolveAssembly(doc);
   assert.equal(r.poses.leg.p[2] + r.links.leg.shapes.thigh.aabb[1][2], 8);
 });
+
+test('renaming a shape reaches joint anchors, band points and self-prefixed refs', () => {
+  const d = mk();
+  d.links.base.shapes.rib = { box: { center: ['base.plate.x_mid', 0, 0], size: [1, 1, 1] } }; // own link, written with its prefix
+  d.joints.lid_hinge.anchor_parent = ['plate.x_max', 'plate.y_mid', 'plate.z_max'];
+  d.bands = { b1: { a: { link: 'base', point: ['plate.x_min', 0, 0] }, b: { link: 'arm', point: ['base.plate.x_max', 0, 0] }, rest_length: 1, stiffness: 1 } };
+  renameShape(d, 'base', 'plate', 'slab');
+  assert.deepEqual(d.links.base.shapes.rib.box.center, ['base.slab.x_mid', 0, 0]);
+  assert.deepEqual(d.joints.lid_hinge.anchor_parent, ['slab.x_max', 'slab.y_mid', 'slab.z_max']);
+  assert.deepEqual(d.bands.b1.a.point, ['slab.x_min', 0, 0]);
+  assert.deepEqual(d.bands.b1.b.point, ['base.slab.x_max', 0, 0]);
+  const r = resolveAssembly(d);
+  // the lid's rest pose needs the anchor; a stale anchor would make every ref from the lid fail
+  assert.ok(Number.isFinite(r.links.lid.ref('base.slab.x_max')));
+  for (const L of Object.values(r.links)) for (const [n, s] of Object.entries(L.shapes)) assert.ok(!s.error, `${n}: ${s.error}`);
+});
+
+test('renaming a link leaves a same-named local shape alone', () => {
+  const d = mk();
+  d.links.lid.shapes.base = { box: { center: [0, 0, 0], size: [1, 1, 1] } };
+  d.links.lid.shapes.knob = { sphere: { center: [0, 0, 'base.z_max'], diameter: 1 } }; // the local "base"
+  d.joints.lid_hinge.anchor_parent = ['plate.x_max', 0, 0];
+  renameLink(d, 'base', 'frame');
+  assert.equal(d.links.lid.shapes.knob.sphere.center[2], 'base.z_max');
+  assert.deepEqual(d.links.arm.shapes.stub.box.center, ['frame.plate.x_max', 'frame.plate.y_min', 0]);
+  assert.equal(d.joints.lid_hinge.parent, 'frame');
+});

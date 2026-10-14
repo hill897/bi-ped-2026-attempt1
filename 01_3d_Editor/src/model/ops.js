@@ -3,7 +3,7 @@
 // expressed with them ("drag adds an offset": "plate.z_max" -> "plate.z_max + 1-1/2").
 
 import { addOffset, exprPlus, formatLen, formatAngle, evalExpr, evalVec } from './expr.js';
-import { kindOf } from './resolve.js';
+import { kindOf, BOX_AT } from './resolve.js';
 import { I3, mulMM, mulMV, transpose, sub, add, euler, eulerOf, zTo, axisVec, axisName, col } from './math3.js';
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -21,7 +21,7 @@ export const snapTo = (v, step) => (step ? Math.round(v / step) * step : v);
 /** Which [x, y, z] fields of a shape's geometry hold its position. */
 export function positionFields(def) {
   const kind = kindOf(def), g = def?.[kind] || {};
-  if (kind === 'box') return 'from' in g ? ['from', 'to'] : 'min' in g ? ['min'] : ['center'];
+  if (kind === 'box') return 'from' in g ? ['from', 'to'] : [BOX_AT.find((k) => k in g) ?? 'center'];
   if (kind === 'cylinder' || kind === 'capsule') return 'from' in g ? ['from', 'to'] : ['center'];
   if (kind === 'sphere' || kind === 'ellipsoid' || kind === 'mesh') return ['center'];
   return [];
@@ -176,14 +176,22 @@ export function reframeShape(def, s, Pa, Pb) {
   return numericDef(def, s, mulMV(RbT, sub(cw, Pb.p)), mulMM(RbT, Rw));
 }
 
-/** Switch a box between from/to, min/size and center/size, keeping its geometry. */
+/**
+ * Switch a box between from/to and the point + size forms (min, center, bottom_center,
+ * top_center), keeping its geometry. A size that was an expression stays one.
+ */
 export function convertBoxForm(def, s, form) {
   const out = clone(def);
-  const lo = s.c.map((c, i) => c - s.half[i]), hi = s.c.map((c, i) => c + s.half[i]), size = s.half.map((h) => 2 * h);
-  if (form !== 'center' && def.rotate) throw new Error('from/to and min/size are only allowed on unrotated boxes');
-  if (form === 'from') out.box = { from: lo.map(formatLen), to: hi.map(formatLen) };
-  if (form === 'min') out.box = { min: lo.map(formatLen), size: size.map(formatLen) };
-  if (form === 'center') out.box = { center: s.c.map(formatLen), size: size.map(formatLen) };
+  const lo = s.c.map((c, i) => c - s.half[i]), hi = s.c.map((c, i) => c + s.half[i]);
+  if (form !== 'center' && def.rotate) throw new Error('only center + size boxes can rotate -- remove the rotation first');
+  if (form === 'from') {
+    out.box = { from: lo.map(formatLen), to: hi.map(formatLen) };
+    return out;
+  }
+  const size = def.box.size ?? s.half.map((h) => formatLen(2 * h));
+  const z = { min: lo[2], center: s.c[2], bottom_center: lo[2], top_center: hi[2] }[form];
+  const at = form === 'min' ? [lo[0], lo[1], z] : [s.c[0], s.c[1], z];
+  out.box = { [form]: at.map(formatLen), size };
   return out;
 }
 

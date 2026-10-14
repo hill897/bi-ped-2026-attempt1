@@ -57,9 +57,14 @@
 #                from + to ....... two opposite corners (any order)
 #                min  + size ..... min-corner and FULL [x, y, z] size
 #                center + size ... box center and FULL [x, y, z] size
+#                bottom_center + size ... center of the bottom (-z) face
+#                top_center + size ...... center of the top (+z) face
 #              Prefer from/to -- it matches how plates and walls are
 #              dimensioned, and there is no "which corner" question.
-#              from/to and min/size are only allowed on unrotated boxes.
+#              bottom_center suits a part that sits on something: change
+#              its height and its bottom stays put.
+#              Only center + size boxes may rotate; every other form is
+#              unrotated.
 #
 # cylinder /   Supply EXACTLY ONE of:
 # capsule ....   center + axis + length ... center = midpoint of the axis
@@ -185,6 +190,8 @@ links:
 #   wall:       {box: {from: ["plate.x_max - 3/4", 0, "plate.z_max"],
 #                      to:   ["plate.x_max", 21, "plate.z_max + 17"]}}
 #   centered:   {box: {center: ["plate.x_mid", "plate.y_mid", 2], size: [4, 4, 4]}}
+#   standing:   {box: {bottom_center: ["plate.x_mid", "plate.y_mid", "plate.z_max"],
+#                      size: [2, 2, 6]}}
 #   rotated:    {box: {center: [0, 0, 0], size: [4, 1, 1]}, rotate: [0, 0, 30]}
 #   pin:        {cylinder: {center: [3, 14, "9-3/4"], axis: y,
 #                           length: 3, diameter: "1/2"}}

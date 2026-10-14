@@ -2,13 +2,10 @@
 // Drag a shape onto another link to move it there.
 
 import { store } from '../model/doc.js';
-import { kindOf } from '../model/resolve.js';
 import { el, btn, rerender } from './widgets.js';
 import { linkColor, keyOf } from '../view/meshes.js';
 import { addLink, moveShapeToLink, newJointDialog, hooks } from './actions.js';
 import { ui } from './uistate.js';
-
-const ICON = { box: '▣', sphere: '●', cylinder: '▮', capsule: '⬭', ellipsoid: '⬮', mesh: '△', mirror: '⇋' };
 
 export function setupOutliner(container) {
   const collapsed = new Set();
@@ -22,7 +19,7 @@ export function setupOutliner(container) {
       draggable: drag ? 'true' : undefined,
       title: label,
     },
-    swatch ? el('span', { class: 'swatch', style: `background:${swatch}` }) : el('span', { class: 'ico', text: ico }),
+    swatch ? el('span', { class: 'swatch', style: `background:${swatch}` }) : ico ? el('span', { class: 'ico', text: ico }) : null,
     el('span', { text: label }),
     bad ? el('span', { class: 'bad', text: '!' }) : null,
     tag ? el('span', { class: 'tag', text: tag }) : null);
@@ -62,7 +59,7 @@ export function setupOutliner(container) {
       for (const [sn, sd] of Object.entries(L.shapes || {})) {
         const sel = { type: 'shape', link: ln, name: sn };
         const visual = sd?.cfg?.has_shape_collision === false;
-        out.push(item(sn, sel, { ico: ICON[kindOf(sd)] || '?', level: 1, bad: badKeys.has(keyOf(sel)), tag: visual ? 'visual' : '', drag: { link: ln, name: sn } }));
+        out.push(item(sn, sel, { level: 1, bad: badKeys.has(keyOf(sel)), tag: visual ? 'visual' : '', drag: { link: ln, name: sn } }));
       }
       for (const [kn, K] of Object.entries(L.sketches || {})) {
         const sel = { type: 'sketch', link: ln, name: kn };

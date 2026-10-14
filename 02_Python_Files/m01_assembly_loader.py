@@ -108,6 +108,7 @@ FACE_UV = {
     "+z": ([1, 0, 0], [0, 1, 0]), "-z": ([1, 0, 0], [0, -1, 0]),
 }
 PLANE_UV = {"xy": ([1, 0, 0], [0, 1, 0], 2), "xz": ([1, 0, 0], [0, 0, 1], 1), "yz": ([0, 1, 0], [0, 0, 1], 0)}
+BOX_AT = ("min", "center", "bottom_center", "top_center")  # box forms placed by one point + size
 
 
 # --- links -------------------------------------------------------------------------
@@ -226,10 +227,17 @@ class Link:
                 s.update(c=(a + b) / 2, half=abs(b - a) / 2)
                 rotate()
             else:
+                at = [k for k in BOX_AT if k in g]
+                assert len(at) == 1 and "size" in g, \
+                    f"{name}: box needs exactly one of from+to, min+size, center+size, bottom_center+size, top_center+size"
+                assert at[0] == "center" or "rotate" not in d, f"{name}: only center+size boxes can rotate"
                 s["half"] = self.vec(g["size"]) / 2
                 rotate()
                 publish()
-                s["c"] = self.vec(g["min"]) + s["half"] if "min" in g else self.vec(g["center"])
+                p, hz = self.vec(g[at[0]]), np.array([0.0, 0.0, s["half"][2]])
+                s["c"] = {"center": p, "min": p + s["half"],
+                          "bottom_center": p + hz,   # center of the -z face
+                          "top_center": p - hz}[at[0]]  # center of the +z face
         elif "sphere" in d:
             g = d["sphere"]
             s.update(kind="sphere", r=self.num(g["diameter"]) / 2)

@@ -38,12 +38,18 @@ feature, and the editor and the Python loader resolve it to the same numbers.
 | Points (P, or "Add center point") | `links.<link>.points` (`[x, y, z]`, `{center_of: shape}` or `{sketch_point: sk.p}`) |
 | Sketches (K, then click a face; or "Sketch on XY" on a link) | `links.<link>.sketches.<name>` |
 | Links (+ Link) | `links.<name>`; a new link gets a free joint and a `scene.spawn` |
+| Link color (link inspector, **auto** = palette) | `links.<name>.color: "#ff40c0"`, editor-only (loaders ignore it) |
 | Joints (Joint, or "Attach to" on a link) | `joints.<name>` with anchors, axis, limits, … |
 | Bands (B, then click two points) | `bands.<name>` |
 | Check (on a link) | `check.bbox` / `ignore` / `tol`, with a live pass / fail badge |
 
 Everything is in the file's units (inches by default) and degrees, in Newton's Z-up frame. Fields
 accept the same values the loader does: `3`, `"3/4"`, `"12-5/8"`, `"flat_base.x_max - 3/4"`.
+
+A box's **Form** picks how it's placed: `from + to` (corners), `min + size`, `center + size`,
+`center bottom + size` (`bottom_center`, the middle of its -z face) or `center top + size` (`top_center`).
+Only `center + size` boxes rotate. Renaming a shape, sketch or link rewrites every ref to it, including
+refs from other links and inside joint anchors and band points.
 
 ### References panel (the column next to the inspector)
 This panel lists every value a field can refer to, grouped **link ▸ shape / sketch**:
@@ -56,6 +62,7 @@ To use it:
    number is replaced.
 3. Type the rest (`+ 1/2`) and press Enter.
 
+Each shape is a grid: columns x / y / z, rows min / mid / max / size, then diameter / length. **Values** shows the numbers on the chips (off by default; the tooltip always has them). **Collapse all** folds every group.
 **Alt+click** inserts the number instead of the ref. On a sketch point, the **xyz** chip fills a whole
 [x, y, z] field at once, which puts a shape's center right on that point. Hovering a value highlights
 it in the 3-D view. Groups collapse, and the filter box finds things by name (`x_max`, `hole`).

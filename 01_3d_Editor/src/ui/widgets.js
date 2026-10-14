@@ -50,7 +50,8 @@ export function textField(value, onCommit, key, placeholder = '') {
 }
 
 /**
- * Number / expression input with its evaluated value underneath.
+ * Number / expression input in a shaded box, with a small header ABOVE it: the axis label
+ * (opts.label: x / y / z / u / v), the evaluated value, and the 🔗 menu.
  * opts.ref = shape-ref lookup for this link; opts.refOptions = ["plate.z_max", ...]
  * for the 🔗 menu; opts.onLink(refText) is called when one is chosen.
  * opts.link = the link whose refs this field may use (the References panel inserts into it).
@@ -61,7 +62,8 @@ export function exprField(value, onCommit, key, opts = {}) {
     'data-expr': '1', 'data-link': opts.link,
   });
   const val = el('div', { class: 'val' });
-  const shown = el('span');
+  if (opts.label) val.append(el('span', { class: `ax ax-${opts.label}`, text: opts.label }));
+  const shown = el('span', { class: 'shown' });
   val.append(shown);
   if (value !== undefined && value !== '') {
     try {
@@ -83,7 +85,9 @@ export function exprField(value, onCommit, key, opts = {}) {
     val.append(pick);
   }
   wire(input, fieldText(value), (text) => onCommit(text.trim() === '' && opts.allowEmpty ? undefined : parseField(text)));
-  return el('div', { class: 'f' }, input, val);
+  // header only when it has something to say (a plain "Length: 2" field stays one line)
+  const hasHeader = opts.label || shown.textContent || val.querySelector('select');
+  return el('div', { class: `f${input.classList.contains('bad') ? ' bad' : ''}` }, hasHeader ? val : null, input);
 }
 
 /**
@@ -100,6 +104,7 @@ export function vecField(arr, onCommit, key, opts = {}) {
     next[i] = x;
     onCommit(next);
   }, `${key}.${i}`, {
+    label: (n === 2 ? 'uv' : 'xyz')[i],
     ref: opts.ref,
     link: opts.link,
     refOptions: opts.refOptions?.(i),

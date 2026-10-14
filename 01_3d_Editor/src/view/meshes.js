@@ -9,7 +9,12 @@ import { drawSketches, drawHover } from './sketchview.js';
 
 // tropical: lagoon, mango, aquamarine, coral, pineapple, orchid, ocean, hibiscus
 export const LINK_COLORS = ['#39bcc4', '#ffa24c', '#58d6b4', '#ff7b6b', '#f5c95e', '#b98ee6', '#5c9dff', '#ef87ab'];
-export const linkColor = (doc, link) => LINK_COLORS[Math.max(0, Object.keys(doc.links || {}).indexOf(link)) % LINK_COLORS.length];
+/** The link's own `color:` if it has one (editor-only, the loaders ignore it), else the palette by position. */
+export const autoLinkColor = (doc, link) => LINK_COLORS[Math.max(0, Object.keys(doc.links || {}).indexOf(link)) % LINK_COLORS.length];
+export const linkColor = (doc, link) => {
+  const c = doc.links?.[link]?.color;
+  return typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c : autoLinkColor(doc, link);
+};
 export const keyOf = (sel) => (sel ? `${sel.type}:${sel.link ?? ''}:${sel.sketch ?? ''}:${sel.name ?? ''}` : '');
 
 const ACCENT = new THREE.Color('#ffa24c');
