@@ -1,0 +1,7 @@
+
+
+Check
+C:/Users/casey/miniconda3/envs/e01_newton312/python.exe 02_Python_Files/f01_check_robot.py 03_biped_Alex_Simulation\f00_biped_Alex.yaml
+
+Launch
+C:/Users/casey/miniconda3/envs/e01_newton312/python.exe 02_Python_Files/m07_robot_launch.py --yaml 03_biped_Alex_Simulation/f00_biped_Alex.yaml

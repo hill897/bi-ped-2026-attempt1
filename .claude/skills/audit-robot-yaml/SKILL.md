@@ -6,8 +6,9 @@ description: Audit a robot assembly YAML exported by the prim editor (01_3d_Edit
 # Audit a robot YAML
 
 Workflow this skill serves: **design in the prim editor → export YAML → audit (this skill) → run
-the hard-coded pipeline** (`<robot folder>/f03_launch_*.py`, built on `02_Python_Files/m03..m07`).
-The pipeline has no robot-specific code: everything (geometry, density, joint limits, PD motor
+the hard-coded pipeline** (`02_Python_Files/m07_robot_launch.py --yaml <robot>.yaml`).
+The pipeline has no robot-specific code — every script in `02_Python_Files` takes the YAML as
+input, and a robot folder holds nothing but its YAML: everything (geometry, density, joint limits, PD motor
 gains, effort limits, armature, passive springs, stand pose = joint `start`) comes from the YAML.
 So the audit's job is to make the YAML right, never to patch Python.
 
@@ -60,5 +61,8 @@ When editing the YAML:
 - Prefer editing the mirror source (left side); the copy follows.
 - Don't change geometry unless asked — geometry belongs in the editor.
 
-Re-run the checker after editing and show the RESULT line. If it passes, the user can run the
-robot folder's `f03_launch_*.py`.
+Re-run the checker after editing and show the RESULT line. If it passes, the user can run:
+
+```
+C:/Users/casey/miniconda3/envs/e01_newton312/python.exe 02_Python_Files/m07_robot_launch.py --yaml <robot>.yaml
+```

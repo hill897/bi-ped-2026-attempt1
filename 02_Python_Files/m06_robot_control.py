@@ -9,14 +9,15 @@ The policy outputs JOINT TARGETS for the PD "magic motors" inside the sim (plus 
 feedforward torque). Everything robot-specific it needs -- joint names and order, stand pose,
 limits, stand height -- arrives in the state message, so nothing here depends on the robot.
 
-Built-in policies prove the plumbing; a robot folder's f02 script can add its own (a demo, or
-later the neural network) by passing extra policy classes to main():
+Run (with the sim already running, or let m07_robot_launch start both):
+    python 02_Python_Files/m06_robot_control.py [--policy squat|hold|wiggle] [--no-auto-reset]
+
+The built-in policies prove the plumbing. A new controller (later: the neural network) is another
+class here with the same method, added to POLICIES:
 
     class MyPolicy:
         def act(self, state):            # state: dict, see m04_robot_comms
             return q_target, tau_ff      # lists / arrays in state["joint_names"] order; tau_ff may be None
-
-    main(extra_policies={"mine": MyPolicy}, default_policy="mine")
 """
 import argparse
 import math
@@ -50,17 +51,30 @@ class WigglePolicy:
         return np.clip(q, state["q_lower"], state["q_upper"]), None
 
 
-POLICIES = {"hold": HoldPolicy, "wiggle": WigglePolicy}
+class SquatPolicy:
+    """Slow squat: bend every joint further in the direction it's already bent in the stand pose,
+    up to (1 + depth) times its stand angle, and back. With a flat-foot stand pose (for pitch-only
+    legs hip + knee + ankle = 0) the scaled pose keeps the feet flat; joints standing at 0 don't move."""
+
+    depth = 2.5    # at the bottom every joint is at 3.5x its stand angle
+    period = 3.0   # s per squat
+
+    def act(self, state):
+        scale = 1 + 0.5 * self.depth * (1 - math.cos(2 * math.pi * state["sim_time"] / self.period))
+        q = scale * np.array(state["q_stand"])
+        return np.clip(q, state["q_lower"], state["q_upper"]), None
 
 
-def main(extra_policies=None, default_policy="wiggle"):
-    policies = {**POLICIES, **(extra_policies or {})}
+POLICIES = {"squat": SquatPolicy, "hold": HoldPolicy, "wiggle": WigglePolicy}
+
+
+def main():
     parser = argparse.ArgumentParser(description="robot control center")
-    parser.add_argument("--policy", choices=policies, default=default_policy)
+    parser.add_argument("--policy", choices=POLICIES, default="squat")
     parser.add_argument("--no-auto-reset", action="store_true", help="don't reset the sim when the robot falls")
     args = parser.parse_args()
 
-    policy = policies[args.policy]()
+    policy = POLICIES[args.policy]()
     link = ControlLink()
     print(f"[ctrl] policy '{args.policy}', listening for state on {rs.STATE_ADDR}")
 

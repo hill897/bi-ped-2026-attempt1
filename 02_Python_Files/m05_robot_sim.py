@@ -15,8 +15,8 @@ Control: joints with target_ke / target_kd in the YAML have a "magic motor" PD c
 inside the solver at every substep -- torque = target_ke * (q_target - q) - target_kd * qd + tau_ff.
 For pure torque control set target_ke = target_kd = 0 and send tau_ff.
 
-Run through a robot folder's thin f01 script, or directly:
-    python 02_Python_Files/m05_robot_sim.py --yaml 03_biped_Alex_Simulation/f00_biped_Alex.yaml [--headless]
+Run (or let m07_robot_launch start this and the control center together):
+    python 02_Python_Files/m05_robot_sim.py --yaml <robot>.yaml [--headless]
 
 Viewer controls:
     right-click + drag ... pull a body             left-drag ... orbit       WASD / QE ... fly
@@ -140,9 +140,9 @@ class RobotSim:
         }
 
 
-def main(default_yaml=None):
+def main():
     parser = argparse.ArgumentParser(description="robot Newton simulation")
-    parser.add_argument("--yaml", default=default_yaml, required=default_yaml is None, help="robot YAML file")
+    parser.add_argument("--yaml", required=True, help="robot YAML file")
     parser.add_argument("--headless", action="store_true", help="no viewer window")
     args = parser.parse_args()
 
