@@ -1,7 +1,7 @@
 """
 Build test 1: load an assembly written by the prim editor and drop it into a Newton scene.
 
-    00_Build_Files/test_prim_editor_builtd.yaml  ->  m01_assembly_loader  ->  Newton + OpenGL viewer
+    00_Build_Files/test_prim_editor_build.yaml  ->  m01_assembly_loader  ->  Newton + OpenGL viewer
 
 Run (from anywhere):
     C:/Users/casey/miniconda3/envs/e01_newton312/python.exe 99_Scratch_misc/f01_build_test1.py
@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "02_Python_Files"))
 from m01_assembly_loader import load_assembly  # noqa: E402
 
-YAML = ROOT / "00_Build_Files" / "test_prim_editor_builtd.yaml"
+YAML = ROOT / "00_Build_Files" / "test_prim_editor_build.yaml"
 
 
 def build():

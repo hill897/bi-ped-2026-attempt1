@@ -1,0 +1,197 @@
+# =============================================================================
+# Mirrored-leg fixture assembly spec                           schema_version: 2
+#
+# Written by the prim assembly editor (01_3d_Editor). Conventions: see
+# 00_Build_Files/assembly_template.yaml. Comments are not kept when the editor
+# saves this file -- keep notes in the `source:` fields instead.
+# =============================================================================
+
+schema_version: 2
+
+units:
+  length: in
+  angle: deg
+
+defaults:
+  cfg: {}
+
+materials: {}
+
+# -----------------------------------------------------------------------------
+# LINKS
+# -----------------------------------------------------------------------------
+links:
+  L00_Torso:
+    color: "#1aacd1"
+
+    shapes:
+      S00_Main_Torso:
+        box: {from: [-9, -6, "22-5/16"], to: [9, 6, "25-5/16"]}
+
+      S01_left_hip_rotate:
+        cylinder:
+          center: [-1, 3, "S00_Main_Torso.z_min-S01_left_hip_rotate.z_size/2"]
+          axis: z
+          length: 1
+          diameter: 3
+
+    sketches: {}
+
+    points: {}
+
+  L01_Left_Hip:
+    shapes:
+      S02_Left_Hip:
+        cylinder:
+          center:
+            - "L00_Torso.S01_left_hip_rotate.x_mid"
+            - "L00_Torso.S01_left_hip_rotate.y_mid"
+            - "L00_Torso.S01_left_hip_rotate.z_min-S02_Left_Hip.z_size/2"
+          axis: "-y"
+          length: 3
+          diameter: 1
+
+    points: {}
+
+  L02_Left_Femur:
+    shapes:
+      S03_Box_Left_Femur:
+        box:
+          top_center:
+            - "L01_Left_Hip.S02_Left_Hip.x_mid"
+            - "L01_Left_Hip.S02_Left_Hip.y_mid"
+            - "L01_Left_Hip.S02_Left_Hip.z_min"
+          size: [1, 2, 7]
+
+      S04_Cyl_Left_Knee:
+        cylinder:
+          center:
+            - "S03_Box_Left_Femur.x_mid"
+            - "S03_Box_Left_Femur.y_mid"
+            - "S03_Box_Left_Femur.z_min-S04_Cyl_Left_Knee.z_size/2"
+          axis: z
+          length: 2
+          diameter: 1
+        rotate: [0, 90, 90]
+
+    points: {}
+
+  L03_Left_Shin:
+    shapes:
+      S05_Box_Left_Shin:
+        box:
+          top_center:
+            - "L02_Left_Femur.S04_Cyl_Left_Knee.x_mid"
+            - "L02_Left_Femur.S04_Cyl_Left_Knee.y_mid"
+            - "L02_Left_Femur.S04_Cyl_Left_Knee.z_min"
+          size: [1, 2, 7]
+
+      S06_Box_Left_Ankle_Pitch:
+        cylinder:
+          center:
+            - "S05_Box_Left_Shin.x_mid"
+            - "S05_Box_Left_Shin.y_mid"
+            - "S05_Box_Left_Shin.z_min-S06_Box_Left_Ankle_Pitch.diameter/2"
+          axis: y
+          length: 2
+          diameter: 0.75
+
+    points: {}
+
+  L04_Ankle1:
+    shapes:
+      S07_Cyl_Ankle_Roll:
+        cylinder:
+          center:
+            - "L03_Left_Shin.S06_Box_Left_Ankle_Pitch.x_mid+0.5"
+            - "L03_Left_Shin.S06_Box_Left_Ankle_Pitch.y_mid"
+            - "L03_Left_Shin.S06_Box_Left_Ankle_Pitch.z_min-S07_Cyl_Ankle_Roll.diameter/2"
+          axis: x
+          length: 2
+          diameter: 0.75
+
+    points: {}
+
+  L05_Ankle2:
+    shapes:
+      S08_Box_Foot:
+        box:
+          top_center:
+            - "L04_Ankle1.S07_Cyl_Ankle_Roll.x_mid + 7/8"
+            - "L04_Ankle1.S07_Cyl_Ankle_Roll.y_mid"
+            - "L04_Ankle1.S07_Cyl_Ankle_Roll.z_min"
+          size: [6, 2, 0.5]
+
+    points: {}
+
+# -----------------------------------------------------------------------------
+# JOINTS
+# -----------------------------------------------------------------------------
+joints:
+  J00_body_free:
+    type: free
+    parent: world
+    child: L00_Torso
+
+  J01_hip_rotate_joint:
+    type: revolute
+    parent: L00_Torso
+    child: L01_Left_Hip
+    anchor_parent:
+      - "S01_left_hip_rotate.x_mid"
+      - "S01_left_hip_rotate.y_mid"
+      - "S01_left_hip_rotate.z_mid"
+    anchor_child: [0, 0, 0]
+    axis: z
+
+  J02_Left_Femur_to_Hip:
+    type: revolute
+    parent: L01_Left_Hip
+    child: L02_Left_Femur
+    anchor_parent: ["S02_Left_Hip.x_mid", "S02_Left_Hip.y_mid", "S02_Left_Hip.z_mid"]
+    axis: y
+
+  J03_Left_Shin_joint:
+    type: revolute
+    parent: L02_Left_Femur
+    child: L03_Left_Shin
+    anchor_parent: ["S04_Cyl_Left_Knee.x_mid", "S04_Cyl_Left_Knee.y_mid", "S04_Cyl_Left_Knee.z_mid"]
+    axis: y
+
+  J04_Ankle1:
+    type: revolute
+    parent: L03_Left_Shin
+    child: L04_Ankle1
+    anchor_parent:
+      - "S06_Box_Left_Ankle_Pitch.x_mid"
+      - "S06_Box_Left_Ankle_Pitch.y_mid"
+      - "S06_Box_Left_Ankle_Pitch.z_mid"
+    axis: y
+
+  L05_Ankle2_joint:
+    type: revolute
+    parent: L04_Ankle1
+    child: L05_Ankle2
+    anchor_parent:
+      - "S07_Cyl_Ankle_Roll.x_mid"
+      - "S07_Cyl_Ankle_Roll.y_mid"
+      - "S07_Cyl_Ankle_Roll.z_mid"
+    axis: x
+
+# -----------------------------------------------------------------------------
+# MIRRORS -- live mirror images of link chains (the loader builds the copies)
+# -----------------------------------------------------------------------------
+mirrors:
+  right_leg:
+    source: L01_Left_Hip
+    plane: y
+    at: "S00_Main_Torso.y_mid"
+    rename: {Left: Right, left: right}
+
+# -----------------------------------------------------------------------------
+# SCENE -- world-frame starting poses (free-joint links only)
+# -----------------------------------------------------------------------------
+scene:
+  ground_plane: true
+  spawn:
+    L00_Torso: {at: [0, 0, 0]}

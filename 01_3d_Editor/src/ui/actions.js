@@ -8,6 +8,7 @@ import { eulerOf } from '../model/math3.js';
 import { loadYaml, dumpYaml } from '../model/yamlio.js';
 import { newShapeDef, reframeShape, translateShape } from '../model/ops.js';
 import { takenNames, allItemNames } from '../model/sketch.js';
+import { defaultMirror, chainOf, applyMirror } from '../model/mirror.js';
 import { el, btn, row, selectField } from './widgets.js';
 import { tryEdit, status } from './uistate.js';
 
@@ -160,6 +161,26 @@ export function addLink() {
   })) {
     store.select({ type: 'link', name });
     status(`Added link "${name}". New prims go into the selected link.`, 'ok');
+  }
+}
+
+/** Mirror the selected link and every link jointed below it (a live copy -- see model/mirror.js). */
+export function addMirror(source = store.activeLink()) {
+  const doc = store.doc;
+  if (!source || !doc.links?.[source]) return status('select the first link of the chain to mirror (e.g. the hip)', 'err');
+  if (!Object.values(doc.joints || {}).some((j) => j?.child === source)) return status(`"${source}" has no joint -- attach it first`, 'err');
+  const name = uniqueName(`${source}_mirror`, Object.keys(doc.mirrors || {}));
+  if (tryEdit((d) => { d.mirrors = { ...d.mirrors, [name]: defaultMirror(source) }; })) {
+    store.select({ type: 'mirror', name });
+    const n = chainOf(store.doc, source).length;
+    status(`Mirrored ${n} link${n > 1 ? 's' : ''} across the parent's y = 0 plane -- adjust it in the inspector`, 'ok');
+  }
+}
+
+/** Turn a mirror into ordinary links / joints you can edit (numbers; the source stays as it is). */
+export function applyMirrorUI(name) {
+  if (tryEdit((d) => applyMirror(d, store.resolved, name))) {
+    status(`Applied ${name}: the copy is now ordinary links`, 'ok');
   }
 }
 

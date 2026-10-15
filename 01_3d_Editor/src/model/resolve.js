@@ -7,6 +7,7 @@ import { evalExpr, evalVec } from './expr.js';
 import {
   I3, add, sub, scale, norm, mulMV, mulMM, transpose, absM, col, euler, zTo, axisVec, axisAngle,
 } from './math3.js';
+import { expandMirror } from './mirror.js';
 
 export const SHAPE_KINDS = ['box', 'sphere', 'cylinder', 'capsule', 'ellipsoid', 'mesh'];
 export const kindOf = (d) => (d && typeof d === 'object' ? (d.mirror !== undefined ? 'mirror' : SHAPE_KINDS.find((k) => k in d)) : undefined);
@@ -436,9 +437,11 @@ function childPose(j, P, anchor, value, spawn) {
   const Rj = j.type === 'revolute' ? axisAngle(a, value * Math.PI / 180) : I3();
   const slide = j.type === 'prismatic' ? scale(a, value) : [0, 0, 0];
   const RjRc = mulMM(Rj, Rc);
+  const pose = { p: add(P.p, mulMV(P.R, sub(add(ap, slide), mulMV(RjRc, ac)))), R: mulMM(P.R, RjRc) };
   return {
-    pose: { p: add(P.p, mulMV(P.R, sub(add(ap, slide), mulMV(RjRc, ac)))), R: mulMM(P.R, RjRc) },
-    anchor: add(P.p, mulMV(P.R, ap)),
+    pose,
+    anchor: add(P.p, mulMV(P.R, ap)),            // anchor_parent, world
+    anchorChild: add(pose.p, mulMV(pose.R, ac)), // anchor_child, world (= anchor unless it slides)
     axis: mulMV(P.R, a),
   };
 }
@@ -519,6 +522,52 @@ export class AssemblyResolver {
  * Returns {links, poses, joints, bands}, poses = link frame in the world {p, R}.
  */
 export function resolveAssembly(doc, preview = {}) {
+  const r = resolveDoc(doc, preview);
+  if (doc.mirrors && Object.keys(doc.mirrors).length) r.ghost = resolveMirrors(doc, r, preview);
+  return r;
+}
+
+/**
+ * The links mirrors stand for ("ghosts"): expanded from the mirror-free result `r`, then resolved
+ * together with the real assembly. Ghost joints follow their source joint's preview value.
+ * -> {links, poses, joints, bands (ghost names only), of: {ghost link: mirror}, jointSource:
+ *    {ghost joint: source joint}, names: {mirror: expansion names}, errors: {mirror: message}}
+ */
+function resolveMirrors(doc, r, preview) {
+  const g = { links: {}, poses: {}, joints: {}, bands: {}, of: {}, jointSource: {}, names: {}, errors: {} };
+  const full = { ...doc, links: { ...doc.links }, joints: { ...doc.joints }, bands: { ...doc.bands }, scene: { ...doc.scene, spawn: { ...doc.scene?.spawn } } };
+  delete full.mirrors;
+  const pv = { ...preview };
+  const taken = new Set([...Object.keys(doc.links || {}), ...Object.keys(doc.joints || {}), ...Object.keys(doc.bands || {})]);
+  for (const mn of Object.keys(doc.mirrors)) {
+    try {
+      const ex = expandMirror(doc, r, mn);
+      const added = [...Object.keys(ex.links), ...Object.keys(ex.joints), ...Object.keys(ex.bands)];
+      const clash = added.find((n) => taken.has(n));
+      if (clash) throw new Error(`it would make "${clash}", which already exists -- change its rename`);
+      for (const n of added) taken.add(n);
+      Object.assign(full.links, ex.links);
+      Object.assign(full.joints, ex.joints);
+      Object.assign(full.bands, ex.bands);
+      Object.assign(full.scene.spawn, ex.spawn);
+      for (const n of Object.keys(ex.links)) g.of[n] = mn;
+      for (const [src, n] of Object.entries(ex.names.joints)) {
+        g.jointSource[n] = src;
+        if (src in preview) pv[n] = preview[src];
+      }
+      g.names[mn] = ex.names;
+    } catch (e) {
+      g.errors[mn] = e.message;
+    }
+  }
+  const rf = resolveDoc(full, pv);
+  for (const n of Object.keys(g.of)) { g.links[n] = rf.links[n]; g.poses[n] = rf.poses[n]; }
+  for (const n of Object.keys(g.jointSource)) g.joints[n] = rf.joints[n];
+  for (const ex of Object.values(g.names)) for (const n of Object.values(ex.bands)) g.bands[n] = rf.bands[n];
+  return g;
+}
+
+function resolveDoc(doc, preview) {
   const asm = new AssemblyResolver(doc);
   const links = asm.links;
   for (const L of Object.values(links)) L.resolveAll();
@@ -540,6 +589,7 @@ export function resolveAssembly(doc, preview = {}) {
       const r = childPose(j, j.type === 'free' ? pose0() : poses[parent], asm.anchor, value, spawn);
       poses[child] = r.pose;
       info.anchor = r.anchor;
+      if (r.anchorChild) info.anchorChild = r.anchorChild;
       if (r.axis) info.axis = r.axis;
     } catch (e) {
       info.error = e.message;

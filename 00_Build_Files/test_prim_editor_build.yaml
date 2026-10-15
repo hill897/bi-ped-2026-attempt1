@@ -35,6 +35,16 @@ links:
           length: 1
           diameter: 3
 
+      cylinder:
+        cylinder:
+          center:
+            - "S01_left_hip_rotate.x_mid"
+            - "S01_left_hip_rotate.y_mid*-1"
+            - "S01_left_hip_rotate.z_mid"
+          axis: z
+          length: "S01_left_hip_rotate.length"
+          diameter: "S01_left_hip_rotate.diameter"
+
     sketches: {}
 
     points: {}
@@ -143,6 +153,7 @@ joints:
       - "S01_left_hip_rotate.z_mid"
     anchor_child: [0, 0, 0]
     axis: z
+    start: "13-1/2"
 
   J02_Left_Femur_to_Hip:
     type: revolute
@@ -150,6 +161,7 @@ joints:
     child: L02_Left_Femur
     anchor_parent: ["S02_Left_Hip.x_mid", "S02_Left_Hip.y_mid", "S02_Left_Hip.z_mid"]
     axis: y
+    start: -16.2
 
   J03_Left_Shin_joint:
     type: revolute
@@ -157,6 +169,7 @@ joints:
     child: L03_Left_Shin
     anchor_parent: ["S04_Cyl_Left_Knee.x_mid", "S04_Cyl_Left_Knee.y_mid", "S04_Cyl_Left_Knee.z_mid"]
     axis: y
+    start: 33.3
 
   J04_Ankle1:
     type: revolute
@@ -167,8 +180,9 @@ joints:
       - "S06_Box_Left_Ankle_Pitch.y_mid"
       - "S06_Box_Left_Ankle_Pitch.z_mid"
     axis: y
+    start: -20.7
 
-  L05_Ankle2_joint:
+  J05_Ankle2_joint:
     type: revolute
     parent: L04_Ankle1
     child: L05_Ankle2
@@ -177,6 +191,17 @@ joints:
       - "S07_Cyl_Ankle_Roll.y_mid"
       - "S07_Cyl_Ankle_Roll.z_mid"
     axis: x
+    start: -2.7
+
+# -----------------------------------------------------------------------------
+# MIRRORS -- live mirror images of link chains (the loader builds the copies)
+# -----------------------------------------------------------------------------
+mirrors:
+  L01_Left_Hip_mirror:
+    source: L01_Left_Hip
+    plane: y
+    at: 0
+    rename: {Left: Right, left: right}
 
 # -----------------------------------------------------------------------------
 # SCENE -- world-frame starting poses (free-joint links only)

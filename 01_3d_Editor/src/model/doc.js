@@ -4,6 +4,7 @@
 
 import { resolveAssembly, kindOf } from './resolve.js';
 import { renameRef, renamePath, refsOf, evalExpr } from './expr.js';
+import { mirrorOutputs } from './mirror.js';
 
 export const LENGTH_UNITS = ['in', 'mm', 'ft'];          // what the Python loader's TO_M knows
 export const FORCE_UNITS = ['N', 'lbf'];
@@ -135,6 +136,7 @@ class Store {
       link: () => d.links?.[s.name] !== undefined,
       joint: () => d.joints?.[s.name] !== undefined,
       band: () => d.bands?.[s.name] !== undefined,
+      mirror: () => d.mirrors?.[s.name] !== undefined,
     }[s.type];
     if (ok && !ok()) this.selection = null;
   }
@@ -193,6 +195,13 @@ function mapDocExprs(doc, f) {
   for (const b of Object.values(doc.bands || {})) {
     for (const e of [b?.a, b?.b]) if (Array.isArray(e?.point)) e.point = mapStrings(e.point, (s) => f(s, e.link));
   }
+  for (const m of Object.values(doc.mirrors || {})) if (typeof m?.at === 'string') m.at = f(m.at, mirrorParent(doc, m.source));
+}
+
+/** The link a mirror's plane is measured in: the parent of its source (world for a free link). */
+export function mirrorParent(doc, source) {
+  const j = Object.values(doc.joints || {}).find((jj) => jj?.child === source);
+  return !j || j.type === 'free' ? 'world' : j.parent;
 }
 
 /**
@@ -261,6 +270,11 @@ export function renameLink(doc, from, to) {
   }
   for (const b of Object.values(doc.bands || {})) for (const e of [b.a, b.b]) if (e?.link === from) e.link = to;
   if (doc.scene?.spawn?.[from] !== undefined) renameKey(doc.scene.spawn, from, to);
+  for (const m of Object.values(doc.mirrors || {})) if (m?.source === from) m.source = to;
+}
+
+export function renameMirror(doc, from, to) {
+  renameKey(doc.mirrors, from, to);
 }
 
 /** Shapes and sketches in `link` that depend on `name` (refs, mirror, sketched-on; transitively). */
@@ -291,10 +305,12 @@ export function deleteLink(doc, name) {
   for (const [n, j] of Object.entries(doc.joints || {})) if (j.parent === name || j.child === name) delete doc.joints[n];
   for (const [n, b] of Object.entries(doc.bands || {})) if (b.a?.link === name || b.b?.link === name) delete doc.bands[n];
   if (doc.scene?.spawn) delete doc.scene.spawn[name];
+  for (const [n, m] of Object.entries(doc.mirrors || {})) if (m?.source === name) delete doc.mirrors[n];
+  if (doc.mirrors && !Object.keys(doc.mirrors).length) delete doc.mirrors;
 }
 
-/** Every name used for links / joints / bands (they share one namespace in the spec). */
-export const topNames = (doc) => [...Object.keys(doc.links || {}), ...Object.keys(doc.joints || {}), ...Object.keys(doc.bands || {})];
+/** Every name used for links / joints / bands (they share one namespace in the spec), mirror copies included. */
+export const topNames = (doc) => [...Object.keys(doc.links || {}), ...Object.keys(doc.joints || {}), ...Object.keys(doc.bands || {}), ...mirrorOutputs(doc).map((o) => o.name)];
 
 // --- validation: the loader's hard errors, found before the loader sees them ---------
 export function validate(doc, r) {
@@ -371,6 +387,19 @@ export function validate(doc, r) {
       if (b?.[k] === undefined) err(`band ${bn}: needs ${k}`, sel);
       else try { evalExpr(b[k]); } catch (e) { err(`band ${bn}.${k}: ${e.message}`, sel); }
     }
+  }
+  // mirrors: the copy itself, then anything in it that didn't resolve
+  const g = r.ghost;
+  for (const mn of Object.keys(doc.mirrors || {})) {
+    const sel = { type: 'mirror', name: mn };
+    if (g?.errors[mn]) { err(`mirror ${mn}: ${g.errors[mn]}`, sel); continue; }
+    const names = g?.names[mn];
+    if (!names) continue;
+    for (const n of Object.values(names.joints)) if (g.joints[n]?.error) err(`mirror ${mn}: joint ${n}: ${g.joints[n].error}`, sel);
+    for (const n of Object.values(names.links)) {
+      for (const [sn, s] of Object.entries(g.links[n]?.shapes || {})) if (s.error) err(`mirror ${mn}: ${n}.${sn}: ${s.error}`, sel);
+    }
+    for (const n of Object.values(names.bands)) if (g.bands[n]?.error) err(`mirror ${mn}: band ${n}: ${g.bands[n].error}`, sel);
   }
   return out;
 }

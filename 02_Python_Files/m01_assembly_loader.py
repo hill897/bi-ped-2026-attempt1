@@ -12,6 +12,14 @@ plus what the prim editor (01_3d_Editor) adds:
   - cross-link refs:       <link>.<shape>.x_max, <link>.<sketch>.<point>.x, ... measured in the
                            ASKING link's frame with the assembly at its rest pose (joint `start`
                            values, free links at their spawn); loops are hard errors
+  - box forms:             bottom_center + size, top_center + size (unrotated)
+  - mirrors:               mirrors.<name>: {source, plane, at, rename} -- a mirror image of a
+                           chain of links, expanded into ordinary links / joints before the build
+                           (expand_mirror; same math as the editor's src/model/mirror.js)
+  - joint defaults:        defaults.joint: {target_ke: 150, ...} -- add_joint_* args given to every
+                           revolute / prismatic joint unless the joint sets its own value
+  - passive joint springs: passive_stiffness / passive_damping on a joint (or in defaults.joint) ->
+                           MuJoCo's per-dof spring + damper, the spring pulling toward the joint's `start`
 
 Use:
     import newton
@@ -26,6 +34,7 @@ Use:
 Everything is resolved and checked in the file's units first (inches, degrees); the
 conversion to meters happens only when shapes / joints are handed to Newton.
 """
+import copy
 import math
 import re
 from dataclasses import dataclass, field
@@ -400,6 +409,7 @@ class Assembly:
         self.M = TO_M[self.unit]  # file length unit -> meters
         self.materials = spec.get("materials") or {}
         self.default_cfg = (spec.get("defaults") or {}).get("cfg") or {}
+        self.default_joint = (spec.get("defaults") or {}).get("joint") or {}
         self.joints = spec["joints"]
         self.spawn = (spec.get("scene") or {}).get("spawn") or {}
         for n in self.spawn:
@@ -480,7 +490,9 @@ class Assembly:
         out = Built(body={"world": -1})
         uses_condim = any("condim" in {**self.materials.get(s.get("material"), {}), **(s.get("cfg") or {})}
                           for L in self.spec["links"].values() for s in (L.get("shapes") or {}).values())
-        if uses_condim:
+        uses_passive = any(k in {**self.default_joint, **j} for j in self.joints.values()
+                           for k in ("passive_stiffness", "passive_damping"))
+        if uses_condim or uses_passive:
             newton.solvers.SolverMuJoCo.register_custom_attributes(builder)
 
         def add_shapes(body_id, link):
@@ -515,16 +527,30 @@ class Assembly:
             start = num(j.get("start", 0))
             out.body[child] = builder.add_link(xform=to_wp(*self.rest_pose(child)), label=child)
             add_shapes(out.body[child], self.links[child])
-            # remaining keys are Newton add_joint_* arguments; limits in deg (revolute) or length (prismatic)
+            # remaining keys are Newton add_joint_* arguments; limits in deg (revolute) or length (prismatic).
+            # defaults.joint fills in whatever a revolute / prismatic joint doesn't set itself.
             kw = {k: v for k, v in j.items()
                   if k not in ("type", "parent", "child", "anchor_parent", "anchor_child", "child_rotate", "start")}
+            if kind in ("revolute", "prismatic"):
+                kw = {**self.default_joint, **kw}
+                if "target_ke" in kw and "target_pos" not in kw:
+                    kw["target_pos"] = start  # a PD motor holds the start pose until told otherwise
             for k in ("limit_lower", "limit_upper", "target_pos"):
                 if k in kw:
                     kw[k] = math.radians(num(kw[k])) if kind == "revolute" else num(kw[k]) * M
             if kind == "prismatic":  # gains in file units (force per length) -> N/m, N*s/m
-                for k in ("target_ke", "target_kd", "limit_ke", "limit_kd"):
+                for k in ("target_ke", "target_kd", "limit_ke", "limit_kd", "passive_stiffness", "passive_damping"):
                     if k in kw:
                         kw[k] = num(kw[k]) * TO_N[self.spec["units"]["force"]] / M
+            # passive spring / damper (revolute: N*m/rad, N*m*s/rad) -> MuJoCo custom attributes
+            passive = {k: num(kw.pop(k)) for k in ("passive_stiffness", "passive_damping") if k in kw}
+            if passive:
+                kw["custom_attributes"] = {
+                    **(kw.get("custom_attributes") or {}),
+                    "mujoco:dof_passive_stiffness": passive.get("passive_stiffness", 0.0),
+                    "mujoco:dof_passive_damping": passive.get("passive_damping", 0.0),
+                    "mujoco:dof_springref": math.radians(start) if kind == "revolute" else start * M,
+                }
             if "axis" in kw:  # parent_xform has no rotation, so parent-frame axis == joint-frame axis
                 kw["axis"] = wp.vec3(*axis_vec(kw["axis"]))
             jid = getattr(builder, f"add_joint_{kind}")(
@@ -561,7 +587,150 @@ class Assembly:
         return out
 
 
+# --- mirrored chains (`mirrors:`) ----------------------------------------------------------
+def mirror_name(m, n, suffix="_copy"):
+    """Rename pairs applied in order ({Left: Right}); `suffix` when nothing changed."""
+    out = n
+    for a, b in (m.get("rename") or {}).items():
+        if a:
+            out = out.replace(str(a), "" if b is None else str(b))
+    return n + suffix if out == n else out
+
+
+def chain_of(spec, source):
+    """The source link and every link jointed below it, parents first."""
+    out = [source]
+    for ln in out:
+        out += [j["child"] for j in spec["joints"].values()
+                if j["parent"] == ln and j["type"] != "free" and j["child"] not in out]
+    return out
+
+
+def expand_mirror(spec, asm, name):
+    """Mirror `name` as plain links / joints / spawn / bands (numbers, file units), from the
+    mirror-free Assembly `asm`. Same math as the editor's src/model/mirror.js: reflect across
+    the plane in the source's parent frame; every link frame in the copy is the conjugate of its
+    source (p -> G p, R -> F R F), so link-frame coordinates just flip one axis."""
+    m = spec["mirrors"][name]
+    src = m["source"]
+    assert src in spec["links"], f"mirror {name}: source link {src!r} not found"
+    i = "xyz".index(m["plane"])
+    root_jn, rj = next((n, j) for n, j in spec["joints"].items() if j["child"] == src)
+    parent = "world" if rj["type"] == "free" else rj["parent"]
+    at = num(m.get("at", 0)) if parent == "world" else asm.links[parent].num(m.get("at", 0))
+    F = np.eye(3)
+    F[i, i] = -1
+
+    def G(v):  # reflect in the parent's frame
+        v = np.array(v, float)
+        v[i] = 2 * at - v[i]
+        return v
+
+    def angles(R):
+        e = Rotation.from_matrix(R).as_euler("xyz", degrees=True)
+        return [float(x) for x in e] if np.abs(e).max() > 1e-12 else None
+
+    def point_in(ln, p):
+        if ln == "world":
+            return vec(p if p is not None else [0, 0, 0])
+        return np.zeros(3) if p is None else asm.links[ln].point(p)
+
+    chain = chain_of(spec, src)
+    lname = {ln: mirror_name(m, ln) for ln in chain}
+    pname = lambda p: mirror_name(m, p, "")  # noqa: E731
+    flt = lambda v: [float(x) for x in v]  # noqa: E731
+    out = dict(links={}, joints={}, spawn={}, bands={})
+
+    for ln in chain:
+        L, d = asm.links[ln], spec["links"][ln]
+        shapes = {}
+        for sn, s in L.shapes.items():
+            assert s["kind"] != "mesh", f"mirror {name}: {ln}.{sn}: mesh shapes can't be mirrored"
+            c, R, k = flt(F @ s["c"]), F @ s["R"] @ F, s["kind"]
+            if k in ("box", "ellipsoid"):
+                sd = {k: {"center": c, "size": flt(2 * s["half"])}}
+                if angles(R):
+                    sd["rotate"] = angles(R)
+            elif k == "sphere":
+                sd = {"sphere": {"center": c, "diameter": 2 * s["r"]}}
+            else:  # cylinder / capsule: symmetric about their own axis
+                sd = {k: {"center": c, "axis": flt(R[:, 2]), "length": s["length"], "diameter": 2 * s["r"]}}
+            if s.get("material") is not None:
+                sd["material"] = s["material"]
+            if s.get("cfg"):
+                sd["cfg"] = dict(s["cfg"])
+            shapes[pname(sn)] = sd
+        points = {pname(p): flt(F @ L.point(p)) for p in (d.get("points") or {})}
+        out["links"][lname[ln]] = {"shapes": shapes, "points": points}
+
+    for jn, j in spec["joints"].items():
+        if j["child"] not in lname:
+            continue
+        root = j["child"] == src
+        o = {k: v for k, v in j.items() if k not in ("anchor_parent", "anchor_child", "axis", "child_rotate")}
+        o["parent"] = j["parent"] if root else lname[j["parent"]]
+        o["child"] = lname[j["child"]]
+        if j["type"] == "free":
+            sp = (spec.get("scene") or {}).get("spawn", {}).get(j["child"], {})
+            o_sp = {"at": flt(G(vec(sp.get("at", [0, 0, 0]))))}
+            e = angles(F @ euler(sp.get("rotate", [0, 0, 0])) @ F)
+            if e:
+                o_sp["rotate"] = e
+            out["spawn"][o["child"]] = o_sp
+        else:
+            ap = j.get("anchor_parent")
+            if not root and isinstance(ap, str):
+                o["anchor_parent"] = pname(ap)
+            elif root:
+                o["anchor_parent"] = flt(G(point_in(j["parent"], ap)))
+            elif ap is not None:
+                o["anchor_parent"] = flt(F @ point_in(j["parent"], ap))
+            ac = j.get("anchor_child")
+            if ac is not None:
+                o["anchor_child"] = pname(ac) if isinstance(ac, str) else flt(F @ point_in(j["child"], ac))
+            if "axis" in j:
+                a = F @ axis_vec(j["axis"])
+                o["axis"] = flt(a if j["type"] == "prismatic" else -a)  # revolute: same value = mirror-image motion
+            if "child_rotate" in j:
+                e = angles(F @ euler(j["child_rotate"]) @ F)
+                if e:
+                    o["child_rotate"] = e
+        out["joints"][mirror_name(m, jn)] = o
+
+    for bn, b in (spec.get("bands") or {}).items():
+        if b["a"]["link"] not in lname and b["b"]["link"] not in lname:
+            continue
+
+        def end(e):
+            if e["link"] in lname:
+                p = e["point"]
+                return {"link": lname[e["link"]], "point": pname(p) if isinstance(p, str) else flt(F @ point_in(e["link"], p))}
+            if e["link"] == parent:
+                return {"link": e["link"], "point": flt(G(point_in(e["link"], e["point"])))}
+            return None
+
+        a, bb = end(b["a"]), end(b["b"])
+        if a and bb:
+            out["bands"][mirror_name(m, bn)] = {**b, "a": a, "b": bb}
+    return out
+
+
 def load_assembly(path):
-    """Read and fully resolve an assembly YAML (hard-errors on anything the editor would flag)."""
+    """Read and fully resolve an assembly YAML (hard-errors on anything the editor would flag).
+    Mirrors (`mirrors:`) are expanded into ordinary links / joints first."""
     path = Path(path)
-    return Assembly(yaml.safe_load(path.read_text()), path.parent)
+    spec = yaml.safe_load(path.read_text())
+    mirrors = spec.pop("mirrors", None) or {}
+    if mirrors:
+        base = Assembly(copy.deepcopy(spec), path.parent)
+        spec["mirrors"] = mirrors
+        added = [expand_mirror(spec, base, n) for n in mirrors]
+        del spec["mirrors"]
+        for ex in added:
+            for k in ("links", "joints", "bands"):
+                clash = set(ex[k]) & set(spec.get(k) or {})
+                assert not clash, f"mirrors: {sorted(clash)} already exist -- change the mirror's rename"
+                spec[k] = {**(spec.get(k) or {}), **ex[k]}
+            if ex["spawn"]:
+                spec.setdefault("scene", {}).setdefault("spawn", {}).update(ex["spawn"])
+    return Assembly(spec, path.parent)

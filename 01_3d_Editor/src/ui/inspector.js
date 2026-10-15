@@ -1,6 +1,6 @@
 // Right-hand panel: edit whatever is selected.
 
-import { store, uniqueName, topNames, renameShape, renamePoint, renameLink, renameKey, renameSketch, renameSketchItemDoc, dependents, deleteLink, JOINT_TYPES, LENGTH_UNITS, FORCE_UNITS } from '../model/doc.js';
+import { store, uniqueName, topNames, renameShape, renamePoint, renameLink, renameKey, renameSketch, renameSketchItemDoc, renameMirror, mirrorParent, dependents, deleteLink, JOINT_TYPES, LENGTH_UNITS, FORCE_UNITS } from '../model/doc.js';
 import { kindOf, FACES, BOX_AT } from '../model/resolve.js';
 import { linkItemNames, takenNames, allItemNames, toCartesian, dimToLine, lineToPolar } from '../model/sketch.js';
 import { showLen, formatLen, formatAngle, refsOf, evalExpr } from '../model/expr.js';
@@ -10,12 +10,12 @@ import {
 } from '../model/ops.js';
 import { el, row, line, btn, section, textField, exprField, vecField, selectField, checkField, kvField, rerender } from './widgets.js';
 import { tryEdit, status, ui } from './uistate.js';
-import { hooks, deleteShapeUI, duplicateShape, mirrorTwin, moveShapeToLink, attachLink } from './actions.js';
+import { hooks, deleteShapeUI, duplicateShape, mirrorTwin, moveShapeToLink, attachLink, addMirror, applyMirrorUI } from './actions.js';
 import { linkColor, autoLinkColor } from '../view/meshes.js';
 
 const NAME_OK = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SHAPE_CFG_KEYS = ['density', 'mu', 'restitution', 'mu_rolling', 'mu_torsional', 'condim', 'has_shape_collision', 'ke', 'kd', 'kf', 'thickness', 'is_visible', 'collision_group'];
-const JOINT_ARG_KEYS = ['limit_lower', 'limit_upper', 'limit_ke', 'limit_kd', 'target_pos', 'target_ke', 'target_kd', 'friction', 'armature', 'collision_filter_parent', 'effort_limit', 'velocity_limit'];
+const JOINT_ARG_KEYS = ['limit_lower', 'limit_upper', 'limit_ke', 'limit_kd', 'target_pos', 'target_ke', 'target_kd', 'friction', 'armature', 'collision_filter_parent', 'effort_limit', 'velocity_limit', 'passive_stiffness', 'passive_damping'];
 const JOINT_CORE = ['type', 'parent', 'child', 'anchor_parent', 'anchor_child', 'axis', 'child_rotate', 'start'];
 const AXES = ['x', 'y', 'z', '-x', '-y', '-z'];
 
@@ -295,8 +295,15 @@ function linkPanel({ name }) {
     );
   }
 
+  if (parentJoint) {
+    js.append(el('div', { class: 'note legend' }, 'In the view: ',
+      el('i', { class: 'lg po' }), ' parent origin  ', el('i', { class: 'lg co' }), ' this link\'s origin  ',
+      el('i', { class: 'lg ap' }), ' anchor_parent  ', el('i', { class: 'lg ac' }), ' anchor_child. The anchors meet at the joint.'));
+  }
+
   out.push(section('Actions', el('div', { class: 'actions' },
     btn('Frame (F)', () => hooks.frameSelection()),
+    parentJoint ? btn('Mirror chain…', () => addMirror(name), { title: 'A live grey mirror image of this link and every link jointed below it (e.g. the other leg)' }) : null,
     btn('Sketch on XY', () => hooks.sketchOnPlane(name, 'xy')),
     btn('Sketch on XZ', () => hooks.sketchOnPlane(name, 'xz')),
     btn('Sketch on YZ', () => hooks.sketchOnPlane(name, 'yz')),
@@ -304,6 +311,68 @@ function linkPanel({ name }) {
       if (!confirm(`Delete link "${name}", its shapes, and joints / bands that use it?`)) return;
       if (tryEdit((dd) => deleteLink(dd, name))) store.select(null);
     }, { class: 'danger' }))));
+  return out;
+}
+
+// =====================================================================================
+// MIRROR (a live mirror image of a chain of links)
+// =====================================================================================
+function mirrorPanel({ name }) {
+  const doc = store.doc, m = doc.mirrors[name] || {}, g = store.resolved.ghost;
+  const set = (fn) => tryEdit((d) => fn(d.mirrors[name]));
+  const parent = mirrorParent(doc, m.source);
+  const P = parent === 'world' ? null : store.resolved.links[parent];
+  const out = [el('div', { class: 'ins-title' }, '⇋ ', name, el('span', { class: 'kind', text: 'mirror' }))];
+  out.push(row('Name', textField(name, (n) => {
+    n = n.trim();
+    if (!checkName(n, Object.keys(doc.mirrors), 'Mirror')) return;
+    if (tryEdit((d) => renameMirror(d, name, n))) store.select({ type: 'mirror', name: n });
+  }, 'name')));
+  const sources = Object.keys(doc.links).filter((ln) => Object.values(doc.joints || {}).some((j) => j?.child === ln));
+  out.push(row('Source', selectField(sources, m.source, (v) => set((mm) => { mm.source = v; }), 'm.src'),
+    el('div', { class: 'note', text: 'This link and every link jointed below it.' })));
+  if (g?.errors[name]) out.push(el('div', { class: 'note', style: 'color:var(--err)', text: `⚠ ${g.errors[name]}` }));
+
+  const i = Math.max(0, 'xyz'.indexOf(m.plane));
+  out.push(section('Mirror plane',
+    row('Flip', selectField([['x', 'x  (across the yz plane)'], ['y', 'y  (across the xz plane)'], ['z', 'z  (across the xy plane)']], m.plane, (v) => set((mm) => { mm.plane = v; }), 'm.plane')),
+    row('At', exprField(m.at ?? 0, (v) => set((mm) => { if (v === undefined) delete mm.at; else mm.at = v; }), 'm.at', {
+      label: 'xyz'[i], allowEmpty: true, placeholder: '0',
+      ...(P ? { ref: P.ref, link: parent, refOptions: refOptions(parent, null, i), onLink: (r) => set((mm) => { mm.at = linkValue(mm.at ?? 0, r, P.ref); }) } : {}),
+    })),
+    el('div', { class: 'note', text: `${'xyz'[i]} = this value in ${parent === 'world' ? 'the world' : `${parent}'s frame`} (the source's parent). For a biped: the torso's middle, e.g. ${parent === 'world' ? '0' : `"${Object.keys(doc.links[parent]?.shapes || {})[0] ?? 'torso'}.${'xyz'[i]}_mid"`}.` })));
+
+  // rename pairs, applied in order
+  const pairs = Object.entries(m.rename || {});
+  const setPairs = (ps) => set((mm) => {
+    const o = Object.fromEntries(ps.filter(([a]) => a));
+    if (Object.keys(o).length) mm.rename = o; else delete mm.rename;
+  });
+  const names = section('Names',
+    el('div', { class: 'note', text: 'Each "find → replace" is applied to every name in the copy. A link or joint whose name doesn\'t change gets "_copy" added.' }),
+    ...pairs.map(([a, b], k) => el('div', { class: 'rn-pair' },
+      textField(a, (v) => setPairs(pairs.map((p, kk) => (kk === k ? [v.trim(), p[1]] : p))), `rn.${k}.a`),
+      el('span', { text: '→' }),
+      textField(String(b ?? ''), (v) => setPairs(pairs.map((p, kk) => (kk === k ? [p[0], v.trim()] : p))), `rn.${k}.b`),
+      btn('✕', () => setPairs(pairs.filter((_, kk) => kk !== k)), { class: 'danger', title: 'remove' }))),
+    line(btn('+ find → replace', () => setPairs([...pairs, [`find${pairs.length || ''}`, 'replace']]))));
+  out.push(names);
+
+  const ex = g?.names[name];
+  if (ex) {
+    out.push(section('Makes (grey in the view)', el('div', { class: 'readout' },
+      ...Object.entries(ex.links).flatMap(([a, b]) => [`${a} → ${b}`, el('br')]),
+      ...Object.entries(ex.joints).flatMap(([a, b]) => [`${a} → ${b}`, el('br')]),
+      ...Object.entries(ex.bands).flatMap(([a, b]) => [`${a} → ${b}`, el('br')])),
+    el('div', { class: 'note', text: 'The copy follows the source live, and the Python loader builds it too -- nothing is duplicated in the file. Its joints move with the source\'s preview, mirror-image.' })));
+  }
+  out.push(section('Actions', el('div', { class: 'actions' },
+    btn('Frame (F)', () => hooks.frameSelection()),
+    btn('Apply (make real links)', () => {
+      if (!confirm(`Turn "${name}" into ordinary links and joints? They stop following ${m.source} (undo with Ctrl+Z).`)) return;
+      applyMirrorUI(name);
+    }, { title: 'Write the copy into the file as normal links / shapes / joints (numbers), so you can edit it separately' }),
+    btn('Delete mirror', () => { if (tryEdit((d) => { delete d.mirrors[name]; if (!Object.keys(d.mirrors).length) delete d.mirrors; })) store.select(null); }, { class: 'danger' }))));
   return out;
 }
 
@@ -360,7 +429,8 @@ function jointPanel({ name }) {
       a.append(row(`Start (${unitLbl})`, exprField(j.start, (v) => set('start', v), 'start', { allowEmpty: true, placeholder: '0' })));
       // preview slider (view only)
       let lo, hi;
-      try { lo = evalExpr(j.limit_lower); hi = evalExpr(j.limit_upper); } catch { lo = undefined; }
+      const dj = doc.defaults?.joint || {};
+      try { lo = evalExpr(j.limit_lower ?? dj.limit_lower); hi = evalExpr(j.limit_upper ?? dj.limit_upper); } catch { lo = undefined; }
       if (lo === undefined || !(hi > lo)) {
         const span = j.type === 'revolute' ? 180 : unitInfo(doc).inch * 12;
         lo = -span; hi = span;
@@ -392,7 +462,7 @@ function jointPanel({ name }) {
       for (const k of Object.keys(jj)) if (!JOINT_CORE.includes(k)) delete jj[k];
       Object.assign(jj, o);
     }), 'args', JOINT_ARG_KEYS),
-    el('div', { class: 'note', text: 'Passed to add_joint_*: limits in deg (revolute) or length (prismatic). Write 10000.0, not 1.0e4.' })));
+    el('div', { class: 'note', text: 'Passed to add_joint_*: limits in deg (revolute) or length (prismatic). Write 10000.0, not 1.0e4. Unset keys come from Settings → Default joint args.' })));
   }
   out.push(section('Actions', el('div', { class: 'actions' },
     btn(`Select ${j.child}`, () => store.select({ type: 'link', name: j.child })),
@@ -460,6 +530,11 @@ function settingsPanel() {
     row('Force', selectField([['', '(none)'], ...FORCE_UNITS], doc.units?.force ?? '', (v) => setU('force', v), 'u.f')),
     el('div', { class: 'note', text: 'Changing length units relabels the numbers -- it does not convert them.' })));
   out.push(section('Default shape cfg', kvField(doc.defaults?.cfg, (o) => tryEdit((d) => { d.defaults ||= {}; d.defaults.cfg = o; }), 'dcfg', SHAPE_CFG_KEYS)));
+  out.push(section('Default joint args', kvField(doc.defaults?.joint, (o) => tryEdit((d) => {
+    d.defaults ||= {};
+    if (Object.keys(o).length) d.defaults.joint = o; else delete d.defaults.joint;
+  }), 'djoint', JOINT_ARG_KEYS),
+  el('div', { class: 'note', text: 'Used by every revolute / prismatic joint that does not set the key itself (motor gains, passive springs, ...).' })));
   const ms = section(['Materials', btn('+ material', () => tryEdit((d) => { d.materials ||= {}; d.materials[uniqueName('material', Object.keys(d.materials))] = { mu: 0.5 }; }))]);
   out.push(ms);
   for (const [m, cfg] of Object.entries(doc.materials || {})) {
@@ -684,6 +759,7 @@ export function setupInspector(container) {
           case 'link': return linkPanel(sel);
           case 'joint': return jointPanel(sel);
           case 'band': return bandPanel(sel);
+          case 'mirror': return mirrorPanel(sel);
           case 'scene': return scenePanel();
           case 'settings': return settingsPanel();
           default: return emptyPanel();

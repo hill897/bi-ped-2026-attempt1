@@ -4,16 +4,16 @@
 import { store } from '../model/doc.js';
 import { el, btn, rerender } from './widgets.js';
 import { linkColor, keyOf } from '../view/meshes.js';
-import { addLink, moveShapeToLink, newJointDialog, hooks } from './actions.js';
+import { addLink, addMirror, moveShapeToLink, newJointDialog, hooks } from './actions.js';
 import { ui } from './uistate.js';
 
 export function setupOutliner(container) {
   const collapsed = new Set();
   const expanded = new Set(); // sketches the user opened
 
-  function item(label, sel, { ico = '', level = 0, tag = '', bad = false, swatch = null, drag = null, drop = null } = {}) {
+  function item(label, sel, { ico = '', level = 0, tag = '', bad = false, swatch = null, drag = null, drop = null, ghost = false } = {}) {
     const it = el('div', {
-      class: `item l${level} ${keyOf(store.selection) === keyOf(sel) ? 'sel' : ''}`,
+      class: `item l${level}${ghost ? ' ghost' : keyOf(store.selection) === keyOf(sel) ? ' sel' : ''}`,
       onclick: () => store.select(sel),
       ondblclick: () => hooks.frameSelection(),
       draggable: drag ? 'true' : undefined,
@@ -97,6 +97,12 @@ export function setupOutliner(container) {
     for (const bn of Object.keys(doc.bands || {})) {
       const sel = { type: 'band', name: bn };
       out.push(item(bn, sel, { ico: '〰', bad: badKeys.has(keyOf(sel)) }));
+    }
+    out.push(el('div', { class: 'tree-head' }, 'Mirrors', btn('+ mirror', addMirror, { title: 'Mirror the selected link and every link jointed below it (a live, grey copy)' })));
+    for (const [mn, m] of Object.entries(doc.mirrors || {})) {
+      const sel = { type: 'mirror', name: mn };
+      out.push(item(mn, sel, { ico: '⇋', bad: badKeys.has(keyOf(sel)), tag: `of ${m?.source}` }));
+      for (const gl of Object.values(store.resolved.ghost?.names[mn]?.links || {})) out.push(item(gl, sel, { level: 1, ghost: true, tag: 'copy' }));
     }
     return out;
   }

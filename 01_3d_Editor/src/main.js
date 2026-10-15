@@ -11,7 +11,7 @@ import { setupTools } from './view/tools.js';
 import { setupInspector } from './ui/inspector.js';
 import { setupOutliner } from './ui/outliner.js';
 import { setupToolbar, setupFooter } from './ui/toolbar.js';
-import { setupRefs } from './ui/refs.js';
+import { setupSidePane } from './ui/sidepane.js';
 import { ui, status } from './ui/uistate.js';
 import {
   hooks, save, saveDraft, readDraft, openFile, deleteSelection, duplicateShape,
@@ -81,7 +81,7 @@ hooks.sketchOnPlane = tools.sketch.createOnPlane;
 setupToolbar(document.getElementById('toolbar'));
 setupOutliner(document.getElementById('outliner'));
 setupInspector(document.getElementById('inspector'));
-setupRefs(document.getElementById('refs'), hooks);
+setupSidePane(document.getElementById('refs'), hooks);
 setupFooter(document.getElementById('problems'), document.getElementById('status'));
 
 // --- keyboard -------------------------------------------------------------------------

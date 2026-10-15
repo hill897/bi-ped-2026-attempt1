@@ -122,7 +122,7 @@ export function setupRefs(container, hooks) {
 
     const head = el('div', { class: 'refs-head' },
       el('div', { class: 'title-row' },
-        el('div', { class: 'title' }, 'References'),
+        el('div', { class: 'title' }), // the tab above says References
         el('button', {
           class: `btn small${showValues ? ' on' : ''}`, title: 'Show the current value on every chip',
           onclick: () => { showValues = !showValues; try { localStorage.setItem('prim-refs-values', showValues ? '1' : '0'); } catch { /* storage off */ } render(); },

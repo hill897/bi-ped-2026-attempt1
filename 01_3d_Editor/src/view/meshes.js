@@ -204,7 +204,150 @@ export function buildContent(view, store, ui, hooks = {}) {
     }
   }
 
+  if (r.ghost) drawGhosts({ r, sel, content, labels, pickables, objects, inch, ui });
+  drawJointFrames({ r, doc, sel, content, labels, inch });
+
   view.ground.visible = doc.scene?.ground_plane !== false;
   content.updateMatrixWorld(true);
   return { pickables, objects };
+}
+
+// --- mirror copies: grey see-through stand-ins, clicking one selects its mirror -------------
+const GHOST = new THREE.Color('#9fb3b5');
+
+function drawGhosts({ r, sel, content, labels, pickables, objects, inch, ui }) {
+  const g = r.ghost;
+  const groups = {}; // mirror -> group of all its links (framing the selection frames the whole copy)
+  const groupOf = (mn) => {
+    if (!groups[mn]) {
+      groups[mn] = new THREE.Group();
+      content.add(groups[mn]);
+      objects.set(keyOf({ type: 'mirror', name: mn }), groups[mn]);
+    }
+    return groups[mn];
+  };
+  for (const [ln, L] of Object.entries(g.links)) {
+    const mn = g.of[ln], pose = g.poses[ln];
+    const selected = sel?.type === 'mirror' && sel.name === mn;
+    const group = new THREE.Group();
+    group.matrixAutoUpdate = false;
+    group.matrix.copy(poseMatrix(pose.p, pose.R));
+    groupOf(mn).add(group);
+    for (const s of Object.values(L.shapes)) {
+      if (s.error) continue;
+      const geo = shapeGeometry(s);
+      if (!geo) continue;
+      const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+        color: GHOST, roughness: 0.8, metalness: 0, transparent: true, opacity: selected ? 0.42 : 0.24, depthWrite: false,
+        emissive: selected ? GLOW : new THREE.Color(0), emissiveIntensity: selected ? 0.18 : 0,
+      }));
+      mesh.matrixAutoUpdate = false;
+      mesh.matrix.copy(poseMatrix(s.c, s.R));
+      mesh.userData.pick = { type: 'mirror', name: mn };
+      mesh.userData.solid = true;
+      mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30),
+        new THREE.LineBasicMaterial({ color: selected ? ACCENT : GHOST, transparent: true, opacity: selected ? 0.7 : 0.35 })));
+      group.add(mesh);
+      pickables.push(mesh);
+    }
+    if (ui.labels && selected) label(ln, 'ghost', pose.p, labels);
+  }
+  const mirrorOfJoint = {};
+  for (const [mn, names] of Object.entries(g.names)) for (const n of Object.values(names.joints)) mirrorOfJoint[n] = mn;
+  for (const [jn, j] of Object.entries(g.joints)) {
+    if (j?.error || !j.anchor) continue;
+    const mn = mirrorOfJoint[jn];
+    const m = new THREE.Mesh(new THREE.OctahedronGeometry(inch * 0.2),
+      new THREE.MeshBasicMaterial({ color: GHOST, wireframe: true, transparent: true, opacity: 0.6, depthTest: false }));
+    m.renderOrder = 11;
+    m.position.set(...j.anchor);
+    groupOf(mn).add(m);
+    if (ui.labels && sel?.type === 'mirror' && sel.name === mn) label(`${jn} (copy of ${g.jointSource[jn]})`, 'ghost', j.anchor, labels);
+  }
+  for (const b of Object.values(g.bands)) {
+    if (b?.error) continue;
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...b.a), new THREE.Vector3(...b.b)]),
+      new THREE.LineBasicMaterial({ color: GHOST, transparent: true, opacity: 0.5, depthTest: false }));
+    content.add(line);
+  }
+}
+
+// --- the selected link's joint: both link origins and both anchors -----------------------
+/**
+ * Selecting a link (or a joint) shows the joint that places it: the parent's origin (hollow
+ * square), the child's origin (solid square), anchor_parent (ring) and anchor_child (dot),
+ * with a dashed "lever arm" from each origin to its anchor. At the joint's zero / start the
+ * two anchors meet, so the dot sits inside the ring.
+ */
+function drawJointFrames({ r, doc, sel, content, labels, inch }) {
+  let jn = null;
+  if (sel?.type === 'joint') jn = sel.name;
+  else if (sel?.type === 'link') jn = Object.keys(doc.joints || {}).find((n) => doc.joints[n]?.child === sel.name);
+  const jd = jn && doc.joints[jn], j = jn && r.joints[jn];
+  if (!jd || !j || j.error) return;
+  const free = jd.type === 'free';
+  const parent = free ? 'world' : jd.parent, child = jd.child;
+  const Pp = r.poses[parent], Pc = r.poses[child];
+  if (!Pp || !Pc) return;
+  const pc = parent === 'world' ? '#e8f4f2' : linkColor(doc, parent), cc = linkColor(doc, child);
+
+  // markers that land on the same spot (an anchor at a link origin, the two anchors at rest)
+  // share one stacked symbol and one label, so nothing is drawn on top of anything else
+  const spots = [];
+  const marker = (cls, color, pos, text, sub) => {
+    let s = spots.find((x) => Math.hypot(x.pos[0] - pos[0], x.pos[1] - pos[1], x.pos[2] - pos[2]) < inch * 1e-3);
+    if (!s) spots.push((s = { pos, items: [] }));
+    s.items.push({ cls, color, text, sub });
+  };
+  const flush = () => {
+    for (const s of spots) {
+      const div = document.createElement('div');
+      div.className = 'jm-g';
+      const lbl = document.createElement('span');
+      for (const it of s.items) {
+        const glyph = document.createElement('i');
+        glyph.className = `jm ${it.cls}`;
+        glyph.style.setProperty('--c', it.color);
+        div.append(glyph);
+        const ln = document.createElement('b');
+        ln.style.setProperty('--c', it.color);
+        ln.textContent = it.text;
+        if (it.sub) { const sm = document.createElement('small'); sm.textContent = ` ${it.sub}`; ln.append(sm); }
+        lbl.append(ln);
+      }
+      div.append(lbl);
+      const o = new CSS2DObject(div);
+      o.position.set(...s.pos);
+      labels.add(o);
+    }
+  };
+  const lever = (a, b, color) => {
+    if (Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 1e-9) return;
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...a), new THREE.Vector3(...b)]),
+      new THREE.LineDashedMaterial({ color, dashSize: inch * 0.35, gapSize: inch * 0.2, depthTest: false, transparent: true }));
+    line.computeLineDistances();
+    line.renderOrder = 12;
+    content.add(line);
+  };
+  const axes = (P) => {
+    const ax = new THREE.AxesHelper(inch * 2);
+    ax.matrixAutoUpdate = false;
+    ax.matrix.copy(poseMatrix(P.p, P.R));
+    ax.material.depthTest = false;
+    ax.renderOrder = 12;
+    content.add(ax);
+  };
+
+  axes(Pp);
+  if (sel.type === 'joint') axes(Pc); // a selected link draws its own axes already
+  marker('po', pc, Pp.p, 'parent origin', parent);
+  marker('co', cc, Pc.p, 'child origin', child);
+  if (!free) { // a free link is placed by scene.spawn, not by anchors
+    const ap = j.anchor, ac = j.anchorChild || j.anchor;
+    lever(Pp.p, ap, pc);
+    lever(Pc.p, ac, cc);
+    marker('ap', pc, ap, 'anchor_parent');
+    marker('ac', cc, ac, 'anchor_child');
+  }
+  flush();
 }

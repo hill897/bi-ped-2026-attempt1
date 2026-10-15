@@ -143,6 +143,21 @@
 #              Pulls the two points together when stretched, zero force
 #              when shorter than rest_length. Needs `units.force`.
 #
+# mirrors .... Optional. A live mirror image of a chain of links -- e.g. the
+#              right leg drawn once, as the left leg reflected:
+#                <name>:
+#                  source: <link>       # this link + every link jointed below it
+#                  plane: x | y | z     # the axis that flips ...
+#                  at: <coord>          # ... about this value, in the frame of
+#                                       # the source's PARENT link (world if free)
+#                  rename: {Left: Right}   # find -> replace in every name
+#              The loader builds the copy (shapes, points, joints, bands with
+#              an end in the chain) before anything else; names that don't
+#              change get "_copy". Joint limits / start carry over: a revolute
+#              axis is mirrored so the same value moves the copy mirror-image.
+#              Nothing may refer to a copy's links -- turn the mirror into
+#              ordinary links first (the editor's Apply) to build on them.
+#
 # names ...... Link and joint names are unique across the file. Shape names
 #              are unique within their link, and referenced from elsewhere as
 #              <link>.<shape>. Link names become the Newton `label`.
@@ -163,6 +178,13 @@ units:
 
 defaults:
   cfg: {}                       # empty -> Newton's ShapeConfig defaults
+  # joint:                      # add_joint_* args for every revolute / prismatic joint
+  #   target_ke: 150            #   (a joint's own keys win), e.g. motors + passive springs
+  #   target_kd: 3
+  #   effort_limit: 20
+  #   armature: 0.002
+  #   passive_stiffness: 1.0
+  #   passive_damping: 0.05
 
 materials: {}
   # <name>: {mu: 0.5, restitution: 0.2}
@@ -227,6 +249,11 @@ links:
 #   relative to the parent at joint value zero. Omit if the part is drawn on
 #   its own datum in the same orientation it mounts.
 #   Other keys use Newton's add_joint_* argument names; angles in `units.angle`.
+#   Robot sims (02_Python_Files/m05_robot_sim.py) also read:
+#     start ............. spawn pose AND the pose the PD motors hold by default
+#     target_ke / kd .... PD "magic motor" gains (N*m/rad, N*m*s/rad); target_pos defaults to start
+#     passive_stiffness . always-on spring toward `start` (N*m/rad)
+#     passive_damping ... always-on damper (N*m*s/rad)
 # -----------------------------------------------------------------------------
 joints:
 
@@ -261,6 +288,16 @@ joints:
 #     rest_length: 4
 #     stiffness: "1/2"
 #     damping: 0.005
+
+# -----------------------------------------------------------------------------
+# MIRRORS (optional) -- live mirror images of link chains, see conventions above.
+# -----------------------------------------------------------------------------
+# mirrors:
+#   right_leg:
+#     source: <hip_link_name>
+#     plane: y
+#     at: "<torso_shape>.y_mid"
+#     rename: {Left: Right, left: right}
 
 # -----------------------------------------------------------------------------
 # SCENE -- where things start in the world, in `units.length`. Kept separate

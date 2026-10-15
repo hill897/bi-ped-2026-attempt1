@@ -39,9 +39,10 @@ export function setupTools(view, getBuilt) {
     ray.params.Line.threshold = camera.position.distanceTo(view.orbit.target) * 0.01;
     ray.params.Points.threshold = camera.position.distanceTo(view.orbit.target) * 0.012; // sketch points
     const hits = ray.intersectObjects(getBuilt().pickables, false);
-    // markers (points, joints) and lines win over the solids they sit on
-    const marker = hits.find((h) => h.object.userData.pick.type !== 'shape');
-    return marker && (!hits[0] || hits[0].object.userData.pick.type === 'shape') ? marker : hits[0];
+    // markers (points, joints) and lines win over the solids they sit on (shapes, mirror copies)
+    const solid = (h) => h.object.userData.solid || h.object.userData.pick.type === 'shape';
+    const marker = hits.find((h) => !solid(h));
+    return marker && (!hits[0] || solid(hits[0])) ? marker : hits[0];
   }
 
   /** Which face of a shape a hit landed on, as seen in `link`'s frame (default: its own): {axis, face}. */

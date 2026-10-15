@@ -57,7 +57,7 @@ export function setupToolbar(container) {
       el('div', { class: 'group' },
         tb('X-ray', () => ui.set({ xray: !ui.xray }), { on: ui.xray }),
         tb('Labels', () => ui.set({ labels: !ui.labels }), { on: ui.labels }),
-        tb('Refs', () => ui.set({ showRefs: !ui.showRefs }), { on: ui.showRefs, title: 'Show / hide the References panel' }),
+        tb('Refs', () => ui.set({ showRefs: !ui.showRefs }), { on: ui.showRefs, title: 'Show / hide the References / Joints panel' }),
         tb('Frame', () => hooks.frameSelection(), { key: 'F' })),
       el('div', { class: 'group' },
         tb('↶', () => store.undo(), { title: 'Undo (Ctrl+Z)', disabled: !store.undoStack.length }),

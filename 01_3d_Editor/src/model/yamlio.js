@@ -45,7 +45,7 @@ function flow(v) {
 
 // --- key order -------------------------------------------------------------------
 const ORDER = {
-  top: ['schema_version', 'units', 'defaults', 'materials', 'links', 'joints', 'bands', 'scene'],
+  top: ['schema_version', 'units', 'defaults', 'materials', 'links', 'joints', 'bands', 'mirrors', 'scene'],
   link: ['source', 'color', 'shapes', 'sketches', 'points', 'check'],
   sketch: ['shape', 'face', 'plane', 'at', 'points', 'lines'],
   shape: ['box', 'sphere', 'cylinder', 'capsule', 'ellipsoid', 'mesh', 'mirror', 'plane', 'rotate', 'material', 'cfg'],
@@ -55,6 +55,7 @@ const ORDER = {
   check: ['bbox', 'ignore', 'tol'],
   ends: ['link', 'point'],
   box2: ['from', 'to'],
+  mirror: ['source', 'plane', 'at', 'rename'],
 };
 
 function ordered(obj, order) {
@@ -78,6 +79,7 @@ function orderFor(path) {
   if (s0 === 'joints' && d === 2) return ORDER.joint;
   if (s0 === 'bands' && d === 2) return ORDER.band;
   if (s0 === 'bands' && d === 3) return ORDER.ends;
+  if (s0 === 'mirrors' && d === 2) return ORDER.mirror;
   return [];
 }
 
@@ -85,7 +87,7 @@ function orderFor(path) {
 function forceBlock(path) {
   const d = path.length, [s0, , s2] = path;
   if (d <= 1) return true;
-  if (d === 2) return ['links', 'joints', 'bands', 'scene'].includes(s0);
+  if (d === 2) return ['links', 'joints', 'bands', 'mirrors', 'scene'].includes(s0);
   if (d === 3) return s0 === 'links' && ['shapes', 'points', 'sketches'].includes(s2);
   if (d === 4) return s0 === 'links' && (s2 === 'shapes' || s2 === 'sketches');
   if (d === 5) return s0 === 'links' && s2 === 'sketches';
@@ -95,7 +97,7 @@ function forceBlock(path) {
 /** Blank line between entries of these maps. */
 function spaced(path) {
   const d = path.length, [s0, , s2] = path;
-  if (d === 1) return ['links', 'joints', 'bands'].includes(s0);
+  if (d === 1) return ['links', 'joints', 'bands', 'mirrors'].includes(s0);
   if (d === 2) return s0 === 'links';
   if (d === 3) return s0 === 'links' && (s2 === 'shapes' || s2 === 'sketches');
   return false;
@@ -147,6 +149,7 @@ const SECTION_TITLES = {
   links: 'LINKS',
   joints: 'JOINTS',
   bands: 'BANDS -- tension-only elastic lines between two link points',
+  mirrors: 'MIRRORS -- live mirror images of link chains (the loader builds the copies)',
   scene: 'SCENE -- world-frame starting poses (free-joint links only)',
 };
 
