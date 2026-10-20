@@ -1,0 +1,123 @@
+{
+  "robot_yaml": "03_biped_Alex_Simulation/f00_biped_Alex.yaml",
+  "motors": {
+    "J01": [
+      "hip yaw",
+      20.0,
+      0.5,
+      5.0
+    ],
+    "J02": [
+      "hip pitch",
+      50.0,
+      1.5,
+      12.0
+    ],
+    "J03": [
+      "knee",
+      50.0,
+      1.5,
+      12.0
+    ],
+    "J04": [
+      "ankle pitch",
+      25.0,
+      0.6,
+      6.0
+    ],
+    "J05": [
+      "ankle roll",
+      15.0,
+      0.4,
+      4.0
+    ]
+  },
+  "spawn_clearance": 0.015,
+  "control_dt": 0.02,
+  "substeps": 4,
+  "solver_iterations": 10,
+  "contact_time_constant": 0.01,
+  "nconmax": 24,
+  "njmax": 96,
+  "episode_length_s": 20.0,
+  "fall_height": 0.65,
+  "fall_tilt_deg": 50.0,
+  "reset_joint_noise": 0.05,
+  "walk_speed": 0.5,
+  "run_speed": 1.0,
+  "back_speed": 0.3,
+  "strafe_speed": 0.25,
+  "turn_rate": 1.0,
+  "command_change_s": [
+    4.0,
+    8.0
+  ],
+  "stand_fraction": 0.1,
+  "keyboard_fraction": 0.5,
+  "gait_period": [
+    0.5,
+    0.4
+  ],
+  "stance_fraction": [
+    0.6,
+    0.4
+  ],
+  "swing_height": 0.05,
+  "action_scale": 0.25,
+  "action_clip": 5.0,
+  "noise_lin_vel": 0.05,
+  "noise_ang_vel": 0.1,
+  "noise_gravity": 0.03,
+  "noise_joint_pos": 0.01,
+  "noise_joint_vel": 0.5,
+  "push_interval_s": [
+    5.0,
+    10.0
+  ],
+  "push_speed": 0.3,
+  "rewards": {
+    "track_lin_vel": 1.0,
+    "track_yaw_rate": 0.5,
+    "gait_contact": 1.0,
+    "swing_height": -20.0,
+    "vertical_vel": -1.0,
+    "roll_pitch_rate": -0.05,
+    "tilt": -1.0,
+    "torques": -0.0005,
+    "joint_acc": -2.5e-07,
+    "action_rate": -0.01,
+    "feet_slip": -1.0,
+    "joint_limits": -1.0,
+    "hip_yaw_pose": -0.1,
+    "stand_still": -0.5,
+    "fall": -200.0
+  },
+  "tracking_sigma_lin": 0.25,
+  "tracking_sigma_yaw": 0.5,
+  "contact_height": 0.01,
+  "actor_hidden": [
+    256,
+    128,
+    128
+  ],
+  "critic_hidden": [
+    256,
+    128,
+    128
+  ],
+  "init_noise_std": 1.0,
+  "num_envs": 4096,
+  "steps_per_env": 24,
+  "learning_epochs": 5,
+  "mini_batches": 4,
+  "learning_rate": 0.001,
+  "desired_kl": 0.01,
+  "gamma": 0.99,
+  "lam": 0.95,
+  "clip_param": 0.2,
+  "value_loss_coef": 1.0,
+  "entropy_coef": 0.01,
+  "max_grad_norm": 1.0,
+  "max_iterations": 2000,
+  "save_every": 100
+}

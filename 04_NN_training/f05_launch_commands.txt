@@ -1,0 +1,22 @@
+Run from the project folder (23_biped_sim_only_stab1).
+
+Train (viewer shows 100 of the 4096 robots; ~0.4 s per iteration, walking within ~5 min, good by ~15 min)
+C:/Users/casey/miniconda3/envs/e01_newton312/python.exe 04_NN_training/f01_train.py
+
+Train without a window (fastest)
+C:/Users/casey/miniconda3/envs/e01_newton312/python.exe 04_NN_training/f01_train.py --headless
+
+Continue a run
+C:/Users/casey/miniconda3/envs/e01_newton312/python.exe 04_NN_training/f01_train.py --resume 04_NN_training/runs/<run>/latest.pt --iterations 1000
+
+Drive the newest trained robot: W/S forward/back, A/D turn, Q/E strafe, hold Shift to run, R reset
+C:/Users/casey/miniconda3/envs/e01_newton312/python.exe 04_NN_training/f02_play.py
+
+Drive a specific checkpoint
+C:/Users/casey/miniconda3/envs/e01_newton312/python.exe 04_NN_training/f02_play.py --checkpoint 04_NN_training/runs/<run>/model_01000.pt
+
+Plot a run's training curves
+C:/Users/casey/miniconda3/envs/e01_newton312/python.exe 04_NN_training/f03_plot_training.py
+
+Report card: every keyboard command on 64 robots, headless
+C:/Users/casey/miniconda3/envs/e01_newton312/python.exe 04_NN_training/f04_evaluate.py

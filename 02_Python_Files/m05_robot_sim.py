@@ -44,6 +44,10 @@ class RobotSim:
     def __init__(self, yaml_path, viewer=None):
         self.model, self.robot = build_robot(yaml_path)
         self.viewer = viewer
+        if viewer is not None:
+            # before the CUDA graph capture below: the viewer only launches its mouse-picking force
+            # kernel once it has a model, and a kernel missing at capture time is never replayed
+            viewer.set_model(self.model)
         # use_mujoco_contacts=False -> Newton does collision detection (model.collide)
         self.solver = newton.solvers.SolverMuJoCo(self.model, use_mujoco_contacts=False,
                                                   njmax=rs.NJMAX, nconmax=rs.NCONMAX)
@@ -163,7 +167,6 @@ def main():
     ui = {"reset": False}                     # set by the viewer's reset button
 
     if viewer is not None:
-        viewer.set_model(sim.model)
         h = sim.stand_height
         viewer.set_camera(pos=wp.vec3(0.0, -3.0 * h, h), pitch=-10.0, yaw=90.0)  # meters / degrees, front view
         viewer.camera.fov = 45.0
