@@ -1,0 +1,22 @@
+#### 10/14/2026
+
+
+Ok I've used the prim editor to construct my bi-ped (sim only) robot for my newton simulation.   
+
+I've started the folder for this iteration here, and codenamed it alex (starting with "a" because it's the first attempt.)  "03_biped_Alex_Simulation"
+
+Go ahead and create the newton physics simulation in the python file "03_biped_Alex_Simulation\f01_biped_Alex_Simulation.py"
+
+If you need to create any python modules, put them in the same folder but use the naming convention of "m01_...."  (m for module, starting at 01, 00 is reserved for input files)
+
+I probably need to add passive joint stiffness to each joint.  As well as a material density of pine wood.
+
+I've also created the empty file "03_biped_Alex_Simulation\f02_biped_Alex_Control_Center.py" to serve as the control center for issuing control inputs to the simulation.  Both files will have to be run in a terminal in communicate with each other.  
+
+I will be developing a neural network for controls, but that's not being done right now, I just need the basic plumbing set up as a starting point.  
+
+For the state information sent to the control center, we can send full state information.  This project isn't meant to mimic a real world build with limited sensors, this is just a learning exercise to establish a neural network training pipeline.  
+
+I haven't decided if the control center should send motor torques or desired joint angles to a PD controller.  I'll go with your recommendation for this first iteration.  
+
+Also give me a script that can launch both files in a shared terminal window where I can see both terminal outputs.  
