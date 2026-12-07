@@ -4,7 +4,7 @@ Build test 1: load an assembly written by the prim editor and drop it into a New
     00_Build_Files/test_prim_editor_build.yaml  ->  m01_assembly_loader  ->  Newton + OpenGL viewer
 
 Run (from anywhere):
-    C:/Users/casey/miniconda3/envs/e01_newton312/python.exe 99_Scratch_misc/f01_build_test1.py
+    ~/miniconda3/envs/e01_newton312/python.exe 99_Scratch_misc/f01_build_test1.py
 
 Viewer controls:
     right-click + drag ... grab a body and pull it (mouse picking)

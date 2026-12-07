@@ -1,7 +1,7 @@
 """
 Train the biped to walk on command -- 4096 robots learning at once, the first 100 drawn live.
 
-    C:/Users/casey/miniconda3/envs/e01_newton312/python.exe 04_NN_training/f01_train.py
+    ~/miniconda3/envs/e01_newton312/python.exe 04_NN_training/f01_train.py
 
     --envs 4096          robots simulated in parallel
     --view 100           robots drawn in the viewer (the rest train unseen)

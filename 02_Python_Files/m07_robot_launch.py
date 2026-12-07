@@ -7,7 +7,7 @@ Start the simulation (m05) and the control center (m06) together for any robot Y
     python 02_Python_Files/m07_robot_launch.py --yaml <robot>.yaml --policy hold control center policy (squat | hold | wiggle)
 
 Use the e01_newton312 python; both children run with the same interpreter as this script:
-    C:/Users/casey/miniconda3/envs/e01_newton312/python.exe 02_Python_Files/m07_robot_launch.py --yaml 03_biped_Alex_Simulation/f00_biped_Alex.yaml
+    ~/miniconda3/envs/e01_newton312/python.exe 02_Python_Files/m07_robot_launch.py --yaml 03_biped_Alex_Simulation/f00_biped_Alex.yaml
 
 Ctrl+C (or closing the viewer window) stops both.
 """

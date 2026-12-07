@@ -12,12 +12,12 @@ input, and a robot folder holds nothing but its YAML: everything (geometry, dens
 gains, effort limits, armature, passive springs, stand pose = joint `start`) comes from the YAML.
 So the audit's job is to make the YAML right, never to patch Python.
 
-Python: `C:/Users/casey/miniconda3/envs/e01_newton312/python.exe` (conda env e01_newton312).
+Python: `~/miniconda3/envs/e01_newton312/python.exe` (conda env e01_newton312).
 
 ## 1. Run the checker
 
 ```
-C:/Users/casey/miniconda3/envs/e01_newton312/python.exe 02_Python_Files/f01_check_robot.py <yaml>
+~/miniconda3/envs/e01_newton312/python.exe 02_Python_Files/f01_check_robot.py <yaml>
 ```
 
 It loads and builds the model and runs a 5 s stand test (about 10-20 s total, GPU). Exit 1 = errors.
@@ -64,5 +64,5 @@ When editing the YAML:
 Re-run the checker after editing and show the RESULT line. If it passes, the user can run:
 
 ```
-C:/Users/casey/miniconda3/envs/e01_newton312/python.exe 02_Python_Files/m07_robot_launch.py --yaml <robot>.yaml
+~/miniconda3/envs/e01_newton312/python.exe 02_Python_Files/m07_robot_launch.py --yaml <robot>.yaml
 ```

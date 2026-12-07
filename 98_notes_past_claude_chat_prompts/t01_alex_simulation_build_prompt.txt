@@ -11,7 +11,7 @@ If you need to create any python modules, put them in the same folder but use th
 
 I probably need to add passive joint stiffness to each joint.  As well as a material density of pine wood.
 
-I've also created the empty file "03_biped_Alex_Simulation\f02_biped_Alex_Control_Center.py" to serve as the control center for issuing control inputs to the simulation.  Both files will have to be run in a terminal in communicate with each other.  
+I've also created the empty file "03_biped_Alex_Simulation\f02_biped_Alex_Control_Center.py" to serve as the control center for issuing control inputs to the simulation.  Both files will have to be run in a terminal to communicate with each other.  
 
 I will be developing a neural network for controls, but that's not being done right now, I just need the basic plumbing set up as a starting point.  
 

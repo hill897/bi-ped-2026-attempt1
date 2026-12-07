@@ -1,7 +1,7 @@
 """
 Plot a training run's log.csv: is it still improving, and which reward terms moved?
 
-    C:/Users/casey/miniconda3/envs/e01_newton312/python.exe 04_NN_training/f03_plot_training.py
+    ~/miniconda3/envs/e01_newton312/python.exe 04_NN_training/f03_plot_training.py
         (newest run)   or   --run 04_NN_training/runs/<run>
 
 Saves training_curves.png next to the log and opens a window.

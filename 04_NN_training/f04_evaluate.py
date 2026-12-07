@@ -1,7 +1,7 @@
 """
 Report card for a trained policy: every keyboard command, tested on 64 robots for 10 s each.
 
-    C:/Users/casey/miniconda3/envs/e01_newton312/python.exe 04_NN_training/f04_evaluate.py
+    ~/miniconda3/envs/e01_newton312/python.exe 04_NN_training/f04_evaluate.py
         (newest run's latest.pt)   or   --checkpoint 04_NN_training/runs/<run>/model_02000.pt
 
 Per command it prints the speed actually reached, how many robots fell, and what the gait looks

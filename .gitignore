@@ -1,0 +1,9 @@
+# Python
+__pycache__/
+*.pyc
+
+# Newton / imgui viewer window layout (machine-specific)
+imgui.ini
+
+# Blender auto-backups
+*.blend1

@@ -1,7 +1,7 @@
 """
 Drive one trained robot with the keyboard.
 
-    C:/Users/casey/miniconda3/envs/e01_newton312/python.exe 04_NN_training/f02_play.py
+    ~/miniconda3/envs/e01_newton312/python.exe 04_NN_training/f02_play.py
         (newest run's latest.pt)   or   --checkpoint 04_NN_training/runs/<run>/model_03000.pt
 
     W / S ...... walk forward / backward          Shift ..... hold to run (with W)

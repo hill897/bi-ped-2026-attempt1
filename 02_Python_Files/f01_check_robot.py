@@ -1,7 +1,7 @@
 """
 Robot YAML checker -- run it on a freshly exported YAML before simulating.
 
-    C:/Users/casey/miniconda3/envs/e01_newton312/python.exe 02_Python_Files/f01_check_robot.py <robot>.yaml
+    ~/miniconda3/envs/e01_newton312/python.exe 02_Python_Files/f01_check_robot.py <robot>.yaml
     ... --seconds 8     longer stand test          ... --no-sim     static checks only
 
 Static checks (in the YAML's `start` pose = the stand pose):
